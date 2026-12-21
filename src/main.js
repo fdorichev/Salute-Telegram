@@ -170,6 +170,11 @@ function main() {
   moon.position.set(-50, 70, -35);
   scene.add(moon);
 
+  // Soft front fill so facades and roofs keep their shape.
+  const fill = new THREE.DirectionalLight(0x7f95d8, 0.75);
+  fill.position.set(25, 45, 60);
+  scene.add(fill);
+
   pointLights = [];
   for (let i = 0; i < LIGHT_COUNT; i++) {
     const pl = new THREE.PointLight(0xffffff, 0, 150, 2);
@@ -239,6 +244,7 @@ function main() {
     particles.resize(bw, bh, camera.fov);
     const pixelScale = (bh * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
     city.glowMaterial.uniforms.uPixelScale.value = pixelScale;
+    city.smokeMaterial.uniforms.uPixelScale.value = pixelScale;
     if (terrain.sparkleMaterial) terrain.sparkleMaterial.uniforms.uPixelScale.value = pixelScale;
 
     terrain.iceUniforms.uResolution.value.set(bw, bh);
