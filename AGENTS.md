@@ -12,7 +12,7 @@
    npm run build      # esbuild -> app.js
    node --check app.js
    ```
-3. Коммить и `src/`, и пересобранный `app.js` (локальный запуск открывает его напрямую). На GitHub Pages сайт собирается workflow `.github/workflows/deploy.yml` из `index.html`, `style.css` и свежесобранного `app.js`.
+3. Коммить и `src/`, и пересобранный `app.js`: GitHub Pages отдаёт файлы прямо из корня ветки `main` (`index.html`, `style.css`, `app.js`), поэтому забытый `npm run build` означает старую версию на сайте.
 4. **Никаких внешних ассетов**: ни текстур, ни моделей, ни аудиофайлов. Всё окружение, частицы, окна, лёд и звук процедурные (canvas/DataTexture/шейдеры/Web Audio).
 5. Язык интерфейса и документации — русский; комментарии в коде — по-английски, короткие, в стиле окружающего кода.
 6. Не ломай производительность: частицы остаются одной `InstancedBufferGeometry` (1 draw call), физика — в вершинном шейдере, в кадре нет аллокаций объектов. Новые зависимости — только при явной необходимости.
@@ -85,5 +85,6 @@ __salute.quality.frozen = true         // заморозить адаптивн�
 ## Деплой
 
 - Репозиторий: `fdorichev/Salute-Telegram`, ветка `main`, сайт: <https://fdorichev.github.io/Salute-Telegram/>.
-- `.github/workflows/deploy.yml` на каждый push в `main`: `npm ci` → `npm run build` → `node --check app.js` → копирует `index.html`, `style.css`, `app.js` в `_site` → публикует на GitHub Pages.
-- Локально `app.js` всё равно держим в репозитории актуальным.
+- GitHub Pages публикует файлы из корня `main` (source: branch `main`, path `/`). После пуша в `main` сайт обновляется за минуту-две; проверить можно `curl -s https://fdorichev.github.io/Salute-Telegram/app.js | sha1sum` и сравнить с локальным `app.js`.
+- Перед пушем всегда: `npm run build && node --check app.js` и коммит обновлённого `app.js` вместе с `src/`.
+- Альтернатива на будущее: если у токена появится право `workflow`, можно добавить GitHub Actions, который будет собирать `app.js` из `src/` и деплоить Pages автоматически (сейчас workflow в репозитории нет).
