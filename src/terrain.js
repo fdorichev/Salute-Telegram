@@ -339,9 +339,9 @@ export function createTerrain() {
 
   for (const [x, z, s] of treeSpots) {
     const parts = makeSpruceGeometry(rand, s);
-    parts.green.translate(x, 0.3, z);
-    parts.white.translate(x, 0.3, z);
-    parts.trunk.translate(x, 0.3, z);
+    parts.green.translate(x, 1.9, z);
+    parts.white.translate(x, 1.9, z);
+    parts.trunk.translate(x, 1.9, z);
     greenGeos.push(parts.green);
     whiteGeos.push(parts.white);
     trunkGeos.push(parts.trunk);
