@@ -1,0 +1,89 @@
+# AGENTS.md — памятка для ИИ-агентов
+
+Проект: **Салютница** — интерактивный зимний салют над ночным городом (Telegram Mini App и обычный браузер).
+Стек: three.js 0.160 (ядро + аддоны пост-обработки), esbuild 0.28, чистый JS (ES-модули) и CSS. Без фреймворков.
+
+## Главные правила
+
+1. **Правь исходники, а не бандл.** Код живёт в `src/`, `index.html`, `style.css`, `build.mjs`. `app.js` — собранный минифицированный бандл, руками его не трогают.
+2. После любых изменений в `src/`:
+   ```bash
+   npm install        # один раз, если нет node_modules
+   npm run build      # esbuild -> app.js
+   node --check app.js
+   ```
+3. Коммить и `src/`, и пересобранный `app.js` (локальный запуск открывает его напрямую). На GitHub Pages сайт собирается workflow `.github/workflows/deploy.yml` из `index.html`, `style.css` и свежесобранного `app.js`.
+4. **Никаких внешних ассетов**: ни текстур, ни моделей, ни аудиофайлов. Всё окружение, частицы, окна, лёд и звук процедурные (canvas/DataTexture/шейдеры/Web Audio).
+5. Язык интерфейса и документации — русский; комментарии в коде — по-английски, короткие, в стиле окружающего кода.
+6. Не ломай производительность: частицы остаются одной `InstancedBufferGeometry` (1 draw call), физика — в вершинном шейдере, в кадре нет аллокаций объектов. Новые зависимости — только при явной необходимости.
+7. Проверяй запуском: подними локальный сервер и посмотри страницу в браузере (см. «Локальный запуск»).
+
+## Где что менять
+
+| Задача | Файл(ы) |
+| --- | --- |
+| Тиры качества, ёмкость частиц, число огней, палитры | `src/config.js` |
+| Адаптивный масштаб рендера (DPR, 0.6–1.0 по FPS) | `src/quality.js` |
+| Небо: звёзды, Млечный путь, облака, луна, сияние, подсветка залпами | `src/sky.js` |
+| Город: дома, окна, крыши, башня с часами, набережная, фонари, гирлянды | `src/city.js` |
+| Лёд и отражения, снежный берег, ели, снегопад, искры | `src/terrain.js` |
+| Пост-обработка: bloom → ACES → FXAA + грейд + виньетка + зерно | `src/post.js` |
+| Частицы: шейдеры, кольцевой буфер, `spawn/resize/dispose` | `src/fireworks/particles.js` |
+| Типы залпов, ракета, финал, текстовые искры, палитры | `src/fireworks/shells.js` |
+| Растеризация своего слова в облако точек | `src/fireworks/text.js` |
+| Сцена, камера, свет, запуск, финал, авто-режим, `window.__salute` | `src/main.js` |
+| Звук (Web Audio, без файлов) | `src/audio.js` |
+| Telegram WebApp (BackButton, haptics, события, пауза) | `src/telegram.js` |
+| HUD: чипы, кнопки, модалки, idle-затемнение, лоадер | `src/ui.js`, `index.html`, `style.css` |
+| Сборка | `build.mjs` |
+
+## Архитектура в двух словах
+
+- `src/main.js` собирает сцену: `createSky()`, `createCity()`, `createTerrain()`, `ParticleSystem`, пул `PointLight` (4 desktop / 3 lowPower) и `createPost()`.
+- Залпы: `launchShell(type, target, time, palette)` в `shells.js` возвращает массив частиц и `burstTime`. Частицы пишутся в кольцевой буфер `ParticleSystem` (`t0 = time + flight` для залпа, `t0 = time` для ракеты). В шейдере частица живёт аналитически: drag + gravity + ветер + турбулентность; трейл — вытянутый билборд между `t` и `t - trail`.
+- Активные залпы дают свет: `updateLights()` раскладывает самые яркие по слотам `slotLights`, обновляет `PointLight` и передаёт те же позиции/цвета/мощность в юниформы `sky` и `terrain` (лёд).
+- Отражение во льду: `reflectionScene` (копия меша неба + меш частиц с общими материалами) рендерится в `reflectionRT` половинного разрешения с основной камеры. В шейдере льда (`src/terrain.js`) берётся экранная координата, зеркалится относительно `uHorizonY` (считается в `updateHorizon()` из камеры), искажается рябью и размывается по вертикали.
+- Своё слово: `sampleText()` растеризует текст в canvas (до 16 символов, uppercase), `makeTextParticles()` раскладывает точки в плоскости экрана (right/up из `matrixWorld` камеры) и добавляет свип слева направо.
+- Финал: `finaleTimeline(now)` возвращает список событий `{at, type, x, y, z, palette}` и текстовое событие; `finaleTick()` в `main.js` запускает их по мере продвижения локального времени.
+- Звук: `AudioEngine` создаёт граф при первом жесте (master → compressor → destination, convolver с процедурным импульсом, ветер из шума). `launch()` — свист, `boom()` — саб + шум + щелчок + реверб, `crackle()` — треск.
+- Telegram: `initTelegram()` безопасно ничего не делает вне Telegram (`!tg.initData || tg.platform === 'unknown'`), внутри — `ready/expand`, `BackButton` для модалок, `HapticFeedback`, пауза по `deactivated` и `visibilitychange`.
+
+## Локальный запуск и отладка
+
+```bash
+npm run dev    # esbuild --watch
+# или
+npm run build
+python3 -m http.server 8124
+# открыть http://localhost:8124/
+```
+
+Отладочные хуки в консоли: `window.__salute`:
+
+```js
+__salute.state()                       // время, кадры, fps, pixelRatio, scale, курсор буфера, lowPower, disposed
+__salute.launch('heart', 0, 34, -28)   // залп в точку (x, y, z)
+__salute.word('С НОВЫМ ГОДОМ')         // слово в небе
+__salute.finale()                      // старт финала
+__salute.advance(0.2)                  // прокрутить симуляцию без ожидания
+__salute.setReflection(false)          // выключить проход отражения
+__salute.capture()                     // dataURL кадра
+__salute.dispose()                     // освободить ресурсы
+__salute.ui.btnAuto.click()            // выключить авто-режим
+__salute.quality.frozen = true         // заморозить адаптивный масштаб
+```
+
+Полезно для проверок в headless Chromium (SwiftShader): `advance()` двигает симуляцию без реального времени, а `quality.frozen = true` сохраняет чёткость скриншотов. На реальном GPU всё работает в обычном реальном времени.
+
+## Тестирование
+
+- `node --check app.js` после каждой сборки.
+- Headless-прогон: загрузка без ошибок консоли, тап по canvas запускает залп, чипы меняют тип, модалки «Слово» и «?» открываются/закрываются (Escape, крестик, клик по фону), слово и финал работают, кнопка «Финал» превращается в «Стоп», звук переключается и пишется в `localStorage['salute.sound']`.
+- Мобильный режим (390×844, mobile UA) включает тир `lowPower`: меньше частиц (×0.72), огней (3), снега, сеток; в портрете расширяется вертикальный FOV.
+- Не забывай про `prefers-reduced-motion` (авто выключено, камера без дрейфа) и fallback `#nowebgl` при недоступном WebGL.
+
+## Деплой
+
+- Репозиторий: `fdorichev/Salute-Telegram`, ветка `main`, сайт: <https://fdorichev.github.io/Salute-Telegram/>.
+- `.github/workflows/deploy.yml` на каждый push в `main`: `npm ci` → `npm run build` → `node --check app.js` → копирует `index.html`, `style.css`, `app.js` в `_site` → публикует на GitHub Pages.
+- Локально `app.js` всё равно держим в репозитории актуальным.
