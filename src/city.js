@@ -468,6 +468,10 @@ export function createCity() {
   const glowColors = [];
   const glowSizes = [];
   const glowPhases = [];
+  const roofPeaks = [];
+  const noteRoof = (cx, y, z) => {
+    if (Math.abs(cx) < 78) roofPeaks.push(new THREE.Vector3(cx, y, z));
+  };
 
   const pick = (list) => list[Math.floor(rand() * list.length)];
   const WHITE = new THREE.Color(1, 1, 1);
@@ -574,6 +578,7 @@ export function createCity() {
       snow.push(snowCap(w + 0.6, 0.9, d + 0.6, cx, top + 0.95, z, rand));
       addIcicles(cx - w / 2, cx + w / 2, top, front + 0.25);
       if (rand() < 0.7) addChimney(cx + (rand() - 0.5) * w * 0.6, top + 0.8, z);
+      noteRoof(cx, top + 1.9, z);
       return;
     }
 
@@ -596,6 +601,7 @@ export function createCity() {
         snow.push(slope(cx + dir * hw, top, cx, top + rh, 0.38, d - 1, z - 0.5, 0.3).toNonIndexed());
       }
       addChimney(cx + w * 0.28, top + rh * 0.4, z - d * 0.2);
+      noteRoof(cx, top + rh + 0.6, z);
       return;
     }
 
@@ -618,6 +624,7 @@ export function createCity() {
     addIcicles(cx - hw, cx + hw, top - 0.2, front + 0.22);
     addWindow(cx, top + rh * 0.36, front + 0.06, 1.3, 1.6, 0, 1 + 3 * Math.floor(rand() * 4));
     if (rand() < 0.8) addChimney(cx + (rand() < 0.5 ? -1 : 1) * w * 0.26, top + rh * 0.45, z - d * 0.2);
+    noteRoof(cx, top + rh + 0.8, z);
   };
 
   const rows = [
@@ -642,9 +649,9 @@ export function createCity() {
       let style = Math.floor(rand() * (r === 2 ? 3 : 4));
       if (style === previous) style = (style + 1) % 3;
       previous = style;
-      if (!(Math.abs(cx - towerX) < 10 && r > 0 && r < 2)) {
-        const squat = Math.abs(cx - towerX) < 9 && r === 2 ? 0.75 : 1;
-        addHouse(cx, cz, w, h * squat, d, style, row.detailed);
+      // Keep the plaza in front of the clock tower clear on the near rows.
+      if (!(Math.abs(cx - towerX) < 10 && r >= 1)) {
+        addHouse(cx, cz, w, h, d, style, row.detailed);
       }
       x += w + row.gap + rand() * 1.2;
     }
@@ -800,6 +807,16 @@ export function createCity() {
     group,
     glowMaterial: glowMat,
     smokeMaterial: smoke.material,
+    landmarks: {
+      towerTop: new THREE.Vector3(towerX, towerTop + 16.2, towerZ),
+      towerMid: new THREE.Vector3(towerX, towerTop - 7.2, towerZ),
+      wallBase: new THREE.Vector3(0, 2.7, -22.2),
+      spireL: new THREE.Vector3(towerX - 4.5, towerTop - 4, towerZ),
+      spireR: new THREE.Vector3(towerX + 4.5, towerTop - 4, towerZ),
+      roofPeaks,
+      towerX,
+      towerZ,
+    },
     update(time) {
       glowMat.uniforms.uTime.value = time;
       smoke.material.uniforms.uTime.value = time;

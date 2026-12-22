@@ -23,12 +23,17 @@ import { AudioEngine } from './audio.js';
 import { UI } from './ui.js';
 import { initTelegram } from './telegram.js';
 
-const FOV = 50;
-const SKY_RADIUS = 78;
 const LIGHT_GAIN = 2600;
 const AUTO_FIRST_DELAY = 1.35;
-// Portrait screens get a wider vertical FOV so the town does not feel cramped.
-const PORTRAIT_MIN_TAN_H = 0.29;
+// Camera keyframes: the tower spire sits in the upper third, the quay stays
+// above the HUD and the sky above the roofline is free for bursts and text.
+const CAMERA_PORTRAIT = { pos: [0, 8, 52], target: [3, 28, -30], fov: 66, wordDist: 62 };
+const CAMERA_DESKTOP = { pos: [0, 10, 60], target: [3, 22, -30], fov: 54, wordDist: 70 };
+const PORTRAIT_ASPECT = 0.75;
+const DESKTOP_ASPECT = 1.35;
+// Bursts are placed on a camera-facing plane at this distance so their screen
+// position and apparent size are stable across aspect ratios.
+const BURST_DIST = 100;
 
 function main() {
   const audio = new AudioEngine();
@@ -69,11 +74,33 @@ function main() {
   let pointLights = [];
 
   const pointer = { x: 0, y: 0 };
-  const raycaster = new THREE.Raycaster();
-  const ndc = new THREE.Vector2();
   const tmpVec = new THREE.Vector3();
-  const camTarget = new THREE.Vector3(0, 21, -30);
-  const camPos = new THREE.Vector3(0, 8.4, 42);
+  const camBasePos = new THREE.Vector3(0, 10, 60);
+  const camBaseTarget = new THREE.Vector3(0, 22, -30);
+  const camPos = new THREE.Vector3().copy(camBasePos);
+  const camTarget = new THREE.Vector3().copy(camBaseTarget);
+  const camFrame = { fov: 54, wordDist: 70 };
+
+  // Screen-space layout and live safe sky bounds, in viewport fractions (0..1
+  // from the top-left). Recomputed on resize and every frame for landmarks.
+  const hudLayout = { top: 0.07, left: 0.12, right: 0.88, hudTop: 0.86 };
+  const skyZone = {
+    top: 0.07,
+    bottom: 0.42,
+    left: 0.12,
+    right: 0.88,
+    spireX: 0.5,
+    spireY: 0.28,
+    roofY: 0.42,
+    towerL: 0.46,
+    towerR: 0.54,
+    wordTop: 0.08,
+    wordBottom: 0.25,
+    wordLeft: 0.06,
+    wordRight: 0.94,
+  };
+  let projX = 0;
+  let projY = 0;
 
   let reflectionRT = null;
   let reflectionScene = null;
@@ -148,7 +175,7 @@ function main() {
   scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0x070c18, 0.0042);
 
-  camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 900);
+  camera = new THREE.PerspectiveCamera(camFrame.fov, 1, 0.1, 900);
   camera.position.copy(camPos);
   camera.lookAt(camTarget);
 
@@ -217,6 +244,129 @@ function main() {
   let width = 1;
   let height = 1;
 
+  function frameCamera(aspect) {
+    const t = Math.max(0, Math.min(1, (aspect - PORTRAIT_ASPECT) / (DESKTOP_ASPECT - PORTRAIT_ASPECT)));
+    const s = t * t * (3 - 2 * t);
+    const lerp = (a, b) => a + (b - a) * s;
+    camBasePos.set(
+      lerp(CAMERA_PORTRAIT.pos[0], CAMERA_DESKTOP.pos[0]),
+      lerp(CAMERA_PORTRAIT.pos[1], CAMERA_DESKTOP.pos[1]),
+      lerp(CAMERA_PORTRAIT.pos[2], CAMERA_DESKTOP.pos[2])
+    );
+    camBaseTarget.set(
+      lerp(CAMERA_PORTRAIT.target[0], CAMERA_DESKTOP.target[0]),
+      lerp(CAMERA_PORTRAIT.target[1], CAMERA_DESKTOP.target[1]),
+      lerp(CAMERA_PORTRAIT.target[2], CAMERA_DESKTOP.target[2])
+    );
+    camFrame.fov = lerp(CAMERA_PORTRAIT.fov, CAMERA_DESKTOP.fov);
+    camFrame.wordDist = lerp(CAMERA_PORTRAIT.wordDist, CAMERA_DESKTOP.wordDist);
+  }
+
+  function measureHud() {
+    const vh = Math.max(1, window.innerHeight);
+    const vw = Math.max(1, window.innerWidth);
+    const hint = document.getElementById('hint');
+    const bottom = document.getElementById('hud-bottom');
+    let top = 0.06;
+    let hudTop = 0.86;
+    if (hint) {
+      const r = hint.getBoundingClientRect();
+      if (r.height > 0) top = Math.min(0.22, (r.bottom + 10) / vh);
+    }
+    if (bottom) {
+      const r = bottom.getBoundingClientRect();
+      if (r.height > 0) hudTop = Math.max(0.55, (r.top - 10) / vh);
+    }
+    hudLayout.top = Math.max(0.045, top);
+    hudLayout.hudTop = hudTop;
+    hudLayout.left = vw / vh < 0.85 ? 0.10 : 0.07;
+    hudLayout.right = 1 - hudLayout.left;
+  }
+
+  function projectFraction(v) {
+    tmpVec.copy(v).project(camera);
+    projX = tmpVec.x * 0.5 + 0.5;
+    projY = 0.5 - tmpVec.y * 0.5;
+  }
+
+  function updateSkyBounds() {
+    const lm = city.landmarks;
+    projectFraction(lm.towerTop);
+    const spireX = projX;
+    const spireY = projY;
+    projectFraction(lm.spireL);
+    const towerL = projX;
+    projectFraction(lm.spireR);
+    const towerR = projX;
+
+    let roofY = 1;
+    const peaks = lm.roofPeaks;
+    for (let i = 0; i < peaks.length; i++) {
+      projectFraction(peaks[i]);
+      if (projY < roofY) roofY = projY;
+    }
+    roofY = Math.min(0.78, Math.max(spireY + 0.04, roofY));
+
+    const top = hudLayout.top;
+    skyZone.top = top;
+    skyZone.left = hudLayout.left;
+    skyZone.right = hudLayout.right;
+    skyZone.spireX = spireX;
+    skyZone.spireY = spireY;
+    skyZone.roofY = roofY;
+    skyZone.towerL = Math.min(towerL, spireX - 0.02);
+    skyZone.towerR = Math.max(towerR, spireX + 0.02);
+    skyZone.bottom = Math.max(top + 0.12, Math.min(hudLayout.hudTop - 0.02, roofY - 0.015));
+    skyZone.wordLeft = 0.06;
+    skyZone.wordRight = 0.94;
+    skyZone.wordTop = top + 0.01;
+    skyZone.wordBottom = Math.max(top + 0.09, Math.min(skyZone.bottom - 0.02, spireY - 0.025));
+  }
+
+  function skyPointFromScreen(sx, sy, dist, out) {
+    const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
+    const nx = (sx * 2 - 1) * tanHalf * camera.aspect;
+    const ny = (1 - sy * 2) * tanHalf;
+    const e = camera.matrixWorld.elements;
+    out.set(
+      camera.position.x + (-e[8] + e[0] * nx + e[4] * ny) * dist,
+      camera.position.y + (-e[9] + e[1] * nx + e[5] * ny) * dist,
+      camera.position.z + (-e[10] + e[2] * nx + e[6] * ny) * dist
+    );
+    return out;
+  }
+
+  function skyPointFromUV(u, v, dist, out) {
+    const sx = skyZone.left + (u * 0.5 + 0.5) * (skyZone.right - skyZone.left);
+    const sy = skyZone.bottom + (skyZone.top - skyZone.bottom) * v;
+    return skyPointFromScreen(sx, sy, dist, out);
+  }
+
+  function sampleSkyScreen() {
+    const spanX = skyZone.right - skyZone.left;
+    const aboveH = Math.max(0.03, skyZone.spireY - skyZone.top - 0.055);
+    const pocketTop = skyZone.spireY + 0.02;
+    const pocketH = Math.max(0.03, skyZone.bottom - pocketTop - 0.03);
+    let sx;
+    let sy;
+    if (Math.random() < 0.5 || pocketH < 0.04) {
+      sx = skyZone.left + Math.random() * spanX;
+      sy = skyZone.top + 0.025 + Math.random() * aboveH;
+    } else {
+      const gapL = skyZone.towerL - 0.02;
+      const gapR = skyZone.towerR + 0.02;
+      const leftW = Math.max(0.06, gapL - skyZone.left);
+      const rightW = Math.max(0.06, skyZone.right - gapR);
+      sy = pocketTop + Math.random() * pocketH;
+      if (Math.random() < leftW / (leftW + rightW)) {
+        sx = skyZone.left + Math.random() * leftW;
+      } else {
+        sx = gapR + Math.random() * rightW;
+      }
+    }
+    return [sx, sy];
+  }
+
   function applySize() {
     if (!renderer || disposed) return;
     width = Math.max(1, window.innerWidth);
@@ -226,15 +376,17 @@ function main() {
     renderer.setPixelRatio(pr);
     renderer.setSize(width, height, false);
 
+    frameCamera(width / height);
     camera.aspect = width / height;
-    let vfov = FOV;
-    if (camera.aspect < 1) {
-      const need = PORTRAIT_MIN_TAN_H / camera.aspect;
-      const baseTan = Math.tan((FOV * Math.PI) / 360);
-      if (need > baseTan) vfov = Math.min(70, (Math.atan(need) * 360) / Math.PI);
-    }
-    camera.fov = vfov;
+    camera.fov = camFrame.fov;
     camera.updateProjectionMatrix();
+    camPos.copy(camBasePos);
+    camTarget.copy(camBaseTarget);
+    camera.position.copy(camPos);
+    camera.lookAt(camTarget);
+    camera.updateMatrixWorld();
+    measureHud();
+    updateSkyBounds();
 
     post.resize(width, height, pr);
 
@@ -271,11 +423,8 @@ function main() {
   }
 
   function randomAutoTarget() {
-    return new THREE.Vector3(
-      (Math.random() - 0.5) * 104,
-      27 + Math.random() * 25,
-      -22 - Math.random() * 24
-    );
+    const [sx, sy] = sampleSkyScreen();
+    return skyPointFromScreen(sx, sy, BURST_DIST, new THREE.Vector3());
   }
 
   function launchAt(target, typeId, palette) {
@@ -308,17 +457,23 @@ function main() {
     const e = camera.matrixWorld.elements;
     const right = new THREE.Vector3(e[0], e[1], e[2]).normalize();
     const up = new THREE.Vector3(e[4], e[5], e[6]).normalize();
-    const forward = new THREE.Vector3(-e[8], -e[9], -e[10]).normalize();
 
-    const dist = 72;
-    const center = camera.position.clone().addScaledVector(forward, dist).addScaledVector(up, 4.0);
+    const dist = camFrame.wordDist;
     const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
     const visW = 2 * dist * tanHalf * camera.aspect;
     const visH = 2 * dist * tanHalf;
+    const bandW = (skyZone.wordRight - skyZone.wordLeft) * visW;
+    const bandH = Math.max(0.02, skyZone.wordBottom - skyZone.wordTop) * visH;
+    const center = skyPointFromScreen(
+      0.5,
+      (skyZone.wordTop + skyZone.wordBottom) / 2,
+      dist,
+      new THREE.Vector3()
+    );
 
     const sampled = sampleText(text, {
-      maxWidth: Math.min(48, visW * 0.86),
-      maxHeight: Math.min(9.2, visH * 0.34),
+      maxWidth: Math.max(6, bandW * 0.94),
+      maxHeight: Math.max(2.2, bandH * 0.88),
     });
     if (!sampled.points.length) return false;
 
@@ -376,6 +531,9 @@ function main() {
       const ev = finalePlan[finaleIndex++];
       if (ev.text) {
         launchWord('С НОВЫМ ГОДОМ');
+      } else if (ev.u !== undefined) {
+        const target = skyPointFromUV(ev.u, ev.v, BURST_DIST, new THREE.Vector3());
+        launchAt(target, ev.type, ev.palette);
       } else {
         launchAt(new THREE.Vector3(ev.x, ev.y, ev.z), ev.type, ev.palette);
       }
@@ -386,14 +544,16 @@ function main() {
 
   function screenToSky(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
-    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    ndc.y = -(((clientY - rect.top) / rect.height) * 2 - 1);
-    raycaster.setFromCamera(ndc, camera);
-    tmpVec.copy(camera.position).addScaledVector(raycaster.ray.direction, SKY_RADIUS);
-    tmpVec.x = Math.max(-68, Math.min(68, tmpVec.x));
-    tmpVec.y = Math.max(16, Math.min(58, tmpVec.y));
-    tmpVec.z = Math.max(-48, Math.min(-12, tmpVec.z));
-    return tmpVec.clone();
+    let sx = (clientX - rect.left) / Math.max(1, rect.width);
+    let sy = (clientY - rect.top) / Math.max(1, rect.height);
+    sx = Math.max(skyZone.left, Math.min(skyZone.right, sx));
+    sy = Math.max(skyZone.top, Math.min(skyZone.bottom, sy));
+    // A tap on the tower body lands in the open sky next to it, not behind it.
+    if (sy > skyZone.spireY - 0.01 && sx > skyZone.towerL && sx < skyZone.towerR) {
+      sx = sx < skyZone.spireX ? skyZone.towerL - 0.035 : skyZone.towerR + 0.035;
+      sx = Math.max(skyZone.left, Math.min(skyZone.right, sx));
+    }
+    return skyPointFromScreen(sx, sy, BURST_DIST, new THREE.Vector3());
   }
 
   function onPointerDown(e) {
@@ -434,20 +594,21 @@ function main() {
   // Per-frame updates
 
   function updateCamera(t) {
-    camPos.set(0, 8.4, 42);
-    camTarget.set(0, 21, -30);
+    camPos.copy(camBasePos);
+    camTarget.copy(camBaseTarget);
 
     if (!REDUCED_MOTION) {
-      camPos.x += Math.sin(t * 0.065) * 1.25 + pointer.x * 1.3;
-      camPos.y += Math.sin(t * 0.11) * 0.32 - pointer.y * 0.7;
-      camPos.z += Math.cos(t * 0.05) * 0.8;
-      camTarget.x += pointer.x * 0.7 + Math.sin(t * 0.04) * 0.6;
-      camTarget.y += -pointer.y * 0.4;
+      camPos.x += Math.sin(t * 0.065) * 0.85 + pointer.x * 0.8;
+      camPos.y += Math.sin(t * 0.11) * 0.22 - pointer.y * 0.45;
+      camPos.z += Math.cos(t * 0.05) * 0.5;
+      camTarget.x += pointer.x * 0.4 + Math.sin(t * 0.04) * 0.35;
+      camTarget.y += -pointer.y * 0.25;
     }
 
     camera.position.copy(camPos);
     camera.lookAt(camTarget);
     camera.updateMatrixWorld();
+    updateSkyBounds();
   }
 
   function updateLights(t) {
@@ -620,6 +781,16 @@ function main() {
       const target = new THREE.Vector3(x, y, z);
       return launchAt(target, type || 'auto', randomPalette());
     },
+    launchSky(type, u, v) {
+      const target = skyPointFromUV(u, v, BURST_DIST, new THREE.Vector3());
+      return launchAt(target, type || 'auto', randomPalette());
+    },
+    skyBounds() {
+      return { ...skyZone };
+    },
+    autoScreen() {
+      return sampleSkyScreen();
+    },
     word(text) {
       return launchWord(text);
     },
@@ -659,6 +830,10 @@ function main() {
         triangles: renderer.info.render.triangles,
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
         lowPower: LOW_POWER,
+        fov: camera.fov,
+        skyTop: skyZone.top,
+        skyBottom: skyZone.bottom,
+        spireY: skyZone.spireY,
       };
     },
     capture() {

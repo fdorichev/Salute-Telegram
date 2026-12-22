@@ -1,4 +1,4 @@
-// Post stack: HDR scene -> half-res bloom -> ACES tonemap -> merged FXAA + grade.
+// Post stack: HDR scene -> half-res bloom -> AgX tonemap -> merged FXAA + grade.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -79,17 +79,24 @@ const gradeShader = {
       col = mix(col, col * vec3(0.955, 1.0, 1.065), 0.26 * (1.0 - l));
       col = mix(col, col * vec3(1.04, 1.01, 0.965), 0.10 * l);
 
-      // Soft S-curve.
-      col = mix(col, col * col * (3.0 - 2.0 * col), 0.16);
+      // Gentle vibrance so bursts keep their colour in the mid-tones.
+      float lum = luma(col);
+      col = mix(vec3(lum), col, 1.08);
+
+      // Gentle contrast S-curve; AgX alone keeps midtones flat.
+      col = clamp(col, 0.0, 1.0);
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.18);
 
       // Vignette.
       vec2 q = vUv - 0.5;
-      float vig = smoothstep(0.86, 0.26, length(q * vec2(1.0, 1.08)));
-      col *= mix(0.70, 1.0, vig);
+      float vig = smoothstep(0.90, 0.30, length(q * vec2(1.0, 1.08)));
+      col *= mix(0.82, 1.0, vig);
 
-      // Fine film grain, exposure independent.
-      float g = fract(sin(dot(vUv * resolution + uTime * 55.0, vec2(12.9898, 78.233))) * 43758.5453);
-      col += (g - 0.5) * 0.016;
+      // Fine film grain in shadows, plus half-LSB dither against banding.
+      float g = fract(sin(dot(gl_FragCoord.xy + uTime * 55.0, vec2(12.9898, 78.233))) * 43758.5453);
+      col += (g - 0.5) * 0.008 * (1.0 - luma(col));
+      float d = fract(sin(dot(gl_FragCoord.xy, vec2(52.9829189, 78.233))) * 43758.5453) - 0.5;
+      col += d / 255.0;
 
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }
@@ -109,9 +116,9 @@ export function createPost(renderer, scene, camera, lowPower) {
 
   const bloom = new UnrealBloomPass(
     new THREE.Vector2(1, 1),
-    lowPower ? 0.42 : 0.52,
-    0.42,
-    0.98
+    lowPower ? 0.28 : 0.34,
+    0.55,
+    0.86
   );
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
@@ -119,8 +126,8 @@ export function createPost(renderer, scene, camera, lowPower) {
   const grade = new ShaderPass(gradeShader);
   composer.addPass(grade);
 
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 0.45;
 
   return {
     composer,

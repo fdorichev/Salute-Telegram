@@ -27,7 +27,7 @@
 | Небо: звёзды, Млечный путь, облака, луна, сияние, подсветка залпами | `src/sky.js` |
 | Город: дома, окна, крыши, башня с часами, набережная, фонари, гирлянды | `src/city.js` |
 | Лёд и отражения, снежный берег, ели, снегопад, искры | `src/terrain.js` |
-| Пост-обработка: bloom → ACES → FXAA + грейд + виньетка + зерно | `src/post.js` |
+| Пост-обработка: bloom → AgX → FXAA + грейд + виньетка + зерно | `src/post.js` |
 | Частицы: шейдеры, кольцевой буфер, `spawn/resize/dispose` | `src/fireworks/particles.js` |
 | Типы залпов, ракета, финал, текстовые искры, палитры | `src/fireworks/shells.js` |
 | Растеризация своего слова в облако точек | `src/fireworks/text.js` |
@@ -40,11 +40,12 @@
 ## Архитектура в двух словах
 
 - `src/main.js` собирает сцену: `createSky()`, `createCity()`, `createTerrain()`, `ParticleSystem`, пул `PointLight` (4 desktop / 3 lowPower) и `createPost()`.
+- Камера и безопасное небо (`src/main.js`): `frameCamera(aspect)` интерполирует ключевые кадры `CAMERA_PORTRAIT` (вертикаль) и `CAMERA_DESKTOP` (альбом/16:9); `updateSkyBounds()` каждый кадр проецирует шпиль, крыши и HUD в `skyZone` (доли экрана от левого верхнего угла). Из `skyZone` берут координаты `launchWord()`, `randomAutoTarget()`, `screenToSky()` и финальные события (`u ∈ [-1,1]`, `v ∈ [0,1]`).
 - Залпы: `launchShell(type, target, time, palette)` в `shells.js` возвращает массив частиц и `burstTime`. Частицы пишутся в кольцевой буфер `ParticleSystem` (`t0 = time + flight` для залпа, `t0 = time` для ракеты). В шейдере частица живёт аналитически: drag + gravity + ветер + турбулентность; трейл — вытянутый билборд между `t` и `t - trail`.
 - Активные залпы дают свет: `updateLights()` раскладывает самые яркие по слотам `slotLights`, обновляет `PointLight` и передаёт те же позиции/цвета/мощность в юниформы `sky` и `terrain` (лёд).
 - Отражение во льду: `reflectionScene` (копия меша неба + меш частиц с общими материалами) рендерится в `reflectionRT` половинного разрешения с основной камеры. В шейдере льда (`src/terrain.js`) берётся экранная координата, зеркалится относительно `uHorizonY` (считается в `updateHorizon()` из камеры), искажается рябью и размывается по вертикали.
 - Своё слово: `sampleText()` растеризует текст в canvas (до 16 символов, uppercase), `makeTextParticles()` раскладывает точки в плоскости экрана (right/up из `matrixWorld` камеры) и добавляет свип слева направо.
-- Финал: `finaleTimeline(now)` возвращает список событий `{at, type, x, y, z, palette}` и текстовое событие; `finaleTick()` в `main.js` запускает их по мере продвижения локального времени.
+- Финал: `finaleTimeline(now)` возвращает список событий `{at, type, u, v, palette}` (нормализованные координаты безопасного неба) и текстовое событие; `finaleTick()` в `main.js` переводит `u, v` в мир через `skyPointFromUV()` и запускает события по мере продвижения локального времени.
 - Звук: `AudioEngine` создаёт граф при первом жесте (master → compressor → destination, convolver с процедурным импульсом, ветер из шума). `launch()` — свист, `boom()` — саб + шум + щелчок + реверб, `crackle()` — треск.
 - Telegram: `initTelegram()` безопасно ничего не делает вне Telegram (`!tg.initData || tg.platform === 'unknown'`), внутри — `ready/expand`, `BackButton` для модалок, `HapticFeedback`, пауза по `deactivated` и `visibilitychange`.
 
@@ -63,6 +64,9 @@ python3 -m http.server 8124
 ```js
 __salute.state()                       // время, кадры, fps, pixelRatio, scale, курсор буфера, lowPower, disposed
 __salute.launch('heart', 0, 34, -28)   // залп в точку (x, y, z)
+__salute.launchSky('heart', 0.5, 0.6)  // залп по координатам безопасного неба (u, v)
+__salute.skyBounds()                   // текущие границы безопасного неба в долях экрана
+__salute.autoScreen()                  // случайная точка авто-залпа (sx, sy) в долях экрана
 __salute.word('С НОВЫМ ГОДОМ')         // слово в небе
 __salute.finale()                      // старт финала
 __salute.advance(0.2)                  // прокрутить симуляцию без ожидания
@@ -78,6 +82,7 @@ __salute.quality.frozen = true         // заморозить адаптивн�
 ## Тестирование
 
 - `node --check app.js` после каждой сборки.
+- Визуальный QA-прогон: `python scripts/visual_check.py` (нужен Playwright в окружении, это не npm-зависимость; можно `~/.local/share/scrapling/venv/bin/python scripts/visual_check.py`). Скрипт сам поднимает сервер, снимает desktop 1280×800, 1920×1080, mobile 390×844, tablet 768×1024, landscape 844×390 в состояниях покоя, залпов, слова и финала, пишет PNG и `metrics.json` в `.cache/visual_check/` (папка не коммитится) и проверяет метрики, безопасное небо и интерактив.
 - Headless-прогон: загрузка без ошибок консоли, тап по canvas запускает залп, чипы меняют тип, модалки «Слово» и «?» открываются/закрываются (Escape, крестик, клик по фону), слово и финал работают, кнопка «Финал» превращается в «Стоп», звук переключается и пишется в `localStorage['salute.sound']`.
 - Мобильный режим (390×844, mobile UA) включает тир `lowPower`: меньше частиц (×0.72), огней (3), снега, сеток; в портрете расширяется вертикальный FOV.
 - Не забывай про `prefers-reduced-motion` (авто выключено, камера без дрейфа) и fallback `#nowebgl` при недоступном WebGL.

@@ -117,25 +117,31 @@ const frag = /* glsl */ `
 
     vec3 cloudCol = vec3(0.055, 0.075, 0.125) * (0.8 + n2 * 0.5);
 
-    // Burst light scattering in clouds and haze.
+    // Burst light scattering: local, energy-limited so bursts tint the sky
+    // and clouds without flooding the whole frame with white.
+    vec3 hazeScatter = vec3(0.0);
+    vec3 cloudTint = vec3(0.0);
     for (int i = 0; i < LIGHT_COUNT; i++) {
       vec3 ld = normalize(uLightPos[i] - cameraPosition);
       float ang = max(dot(dir, ld), 0.0);
-      float power = uLightPower[i];
-      float broad = pow(ang, 8.0) * 0.045;
-      float tight = pow(ang, 90.0) * 0.24;
-      col += uLightColor[i] * power * (broad + tight);
-      cloudCol += uLightColor[i] * power * pow(ang, 14.0) * 0.75;
+      float power = min(uLightPower[i], 1.0);
+      float broad = pow(ang, 12.0) * 0.018;
+      float tight = pow(ang, 140.0) * 0.085;
+      hazeScatter += uLightColor[i] * power * (broad + tight);
+      cloudTint += uLightColor[i] * power * pow(ang, 22.0) * 0.26;
     }
+    hazeScatter = hazeScatter / (1.0 + hazeScatter * 2.0);
+    float cloudPeak = max(max(cloudTint.r, cloudTint.g), cloudTint.b);
+    cloudTint = cloudTint / (1.0 + cloudPeak * 1.4);
 
-    col = mix(col, cloudCol, cloud * 0.85);
-    col += vec3(0.10, 0.14, 0.22) * cloud * 0.12;
+    col = mix(col, cloudCol + cloudTint, cloud * 0.85);
+    col += hazeScatter + vec3(0.10, 0.14, 0.22) * cloud * 0.10;
 
     // Very subtle high-altitude aurora curtains.
-    float auroraBand = exp(-pow((h - 0.42) * 4.2, 2.0));
+    float auroraBand = exp(-pow((h - 0.46) * 4.6, 2.0));
     float curtain = fbm(vec3(az * 2.2 + uTime * 0.02, h * 7.0, uTime * 0.03));
-    float aurora = auroraBand * smoothstep(0.42, 0.78, curtain) * 0.12;
-    col += vec3(0.10, 0.55, 0.38) * aurora * smoothstep(0.05, 0.4, h);
+    float aurora = auroraBand * smoothstep(0.46, 0.82, curtain) * 0.065;
+    col += vec3(0.10, 0.55, 0.38) * aurora * smoothstep(0.08, 0.42, h);
 
     gl_FragColor = vec4(col, 1.0);
   }

@@ -514,6 +514,9 @@ export function makeTextParticles(points, center, t0, basis) {
   return particles;
 }
 
+// Finale events are authored in safe-sky coordinates: u in [-1, 1] across the
+// free sky window, v in [0, 1] from the roofline up to the top margin. The
+// scene converts them to world space, so the show adapts to any aspect ratio.
 export function finaleTimeline(now) {
   const plan = [];
   const palette = randomPalette();
@@ -525,28 +528,27 @@ export function finaleTimeline(now) {
     plan.push({
       at: t,
       type: types[(rand() * types.length) | 0],
-      x: side * (10 + rand() * 46),
-      y: 24 + rand() * 24,
-      z: -18 - rand() * 26,
+      u: side * (0.4 + rand() * 0.42),
+      v: 0.24 + rand() * 0.58,
       palette: rand() < 0.55 ? palette : randomPalette(),
     });
   }
 
   plan.push({ at: 9.4, text: true });
-  plan.push({ at: 12.0, type: 'double', x: -18, y: 38, z: -24, palette: PALETTE_COLORS[1] });
-  plan.push({ at: 12.4, type: 'double', x: 18, y: 40, z: -24, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 13.2, type: 'snowflake', x: 0, y: 34, z: -22, palette: PALETTE_COLORS[1] });
-  plan.push({ at: 14.0, type: 'willow', x: -28, y: 42, z: -30, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 14.0, type: 'willow', x: 28, y: 42, z: -30, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 15.2, type: 'palm', x: 0, y: 46, z: -28, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 16.0, type: 'crackle', x: -36, y: 30, z: -20, palette: PALETTE_COLORS[1] });
-  plan.push({ at: 16.0, type: 'crackle', x: 36, y: 30, z: -20, palette: PALETTE_COLORS[1] });
-  plan.push({ at: 17.2, type: 'peony', x: -12, y: 34, z: -24, palette: PALETTE_COLORS[2] });
-  plan.push({ at: 17.2, type: 'peony', x: 12, y: 34, z: -24, palette: PALETTE_COLORS[2] });
-  plan.push({ at: 18.2, type: 'double', x: 0, y: 40, z: -26, palette: PALETTE_COLORS[4] });
-  plan.push({ at: 19.2, type: 'chrysanthemum', x: -24, y: 44, z: -30, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 19.2, type: 'chrysanthemum', x: 24, y: 44, z: -30, palette: PALETTE_COLORS[0] });
-  plan.push({ at: 20.4, type: 'palm', x: 0, y: 48, z: -28, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 12.0, type: 'double', u: -0.58, v: 0.42, palette: PALETTE_COLORS[1] });
+  plan.push({ at: 12.4, type: 'double', u: 0.58, v: 0.46, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 13.2, type: 'snowflake', u: 0.0, v: 0.84, palette: PALETTE_COLORS[1] });
+  plan.push({ at: 14.0, type: 'willow', u: -0.68, v: 0.38, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 14.0, type: 'willow', u: 0.68, v: 0.38, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 15.2, type: 'palm', u: 0.0, v: 0.88, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 16.0, type: 'crackle', u: -0.78, v: 0.3, palette: PALETTE_COLORS[1] });
+  plan.push({ at: 16.0, type: 'crackle', u: 0.78, v: 0.3, palette: PALETTE_COLORS[1] });
+  plan.push({ at: 17.2, type: 'peony', u: -0.34, v: 0.78, palette: PALETTE_COLORS[2] });
+  plan.push({ at: 17.2, type: 'peony', u: 0.34, v: 0.78, palette: PALETTE_COLORS[2] });
+  plan.push({ at: 18.2, type: 'double', u: 0.0, v: 0.88, palette: PALETTE_COLORS[4] });
+  plan.push({ at: 19.2, type: 'chrysanthemum', u: -0.62, v: 0.62, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 19.2, type: 'chrysanthemum', u: 0.62, v: 0.62, palette: PALETTE_COLORS[0] });
+  plan.push({ at: 20.4, type: 'palm', u: 0.0, v: 0.9, palette: PALETTE_COLORS[0] });
 
   return plan;
 }

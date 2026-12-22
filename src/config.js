@@ -13,7 +13,7 @@ export const LOW_POWER =
 
 export const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export const DPR_CAP = 1.5;
+export const DPR_CAP = LOW_POWER ? 1.25 : 1.5;
 
 // Instances in the fireworks ring buffer. Peak live count is ~5-8k including
 // the finale, so 20k (11k on low-power) leaves several seconds of headroom.
