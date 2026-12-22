@@ -78,4 +78,4 @@ python3 -m http.server 8124   # локальный просмотр: http://loca
 
 ## Деплой
 
-Сайт статический: `index.html`, `style.css` и `app.js` в корне, публикация через GitHub Pages из ветки `main`.
+Сайт статический: `index.html`, `style.css` и `app.js`. GitHub Pages собирается автоматически из `src/` через workflow `.github/workflows/deploy.yml` (GitHub Actions) при каждом push в `main`; результат публикуется в `https://fdorichev.github.io/Salute-Telegram/`.

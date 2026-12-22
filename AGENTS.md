@@ -12,7 +12,7 @@
    npm run build      # esbuild -> app.js
    node --check app.js
    ```
-3. Коммить и `src/`, и пересобранный `app.js`: GitHub Pages отдаёт файлы прямо из корня ветки `main` (`index.html`, `style.css`, `app.js`), поэтому забытый `npm run build` означает старую версию на сайте.
+3. Коммить и `src/`, и пересобранный `app.js` (локальный запуск открывает его напрямую). GitHub Pages собирает workflow `.github/workflows/deploy.yml`: на каждый push в `main` он запускает `npm ci && npm run build && node --check app.js` и публикует `index.html`, `style.css`, `app.js`.
 4. **Никаких внешних ассетов**: ни текстур, ни моделей, ни аудиофайлов. Всё окружение, частицы, окна, лёд и звук процедурные (canvas/DataTexture/шейдеры/Web Audio).
 5. Язык интерфейса и документации — русский; комментарии в коде — по-английски, короткие, в стиле окружающего кода.
 6. Не ломай производительность: частицы остаются одной `InstancedBufferGeometry` (1 draw call), физика — в вершинном шейдере, в кадре нет аллокаций объектов. Новые зависимости — только при явной необходимости.
@@ -85,6 +85,7 @@ __salute.quality.frozen = true         // заморозить адаптивн�
 ## Деплой
 
 - Репозиторий: `fdorichev/Salute-Telegram`, ветка `main`, сайт: <https://fdorichev.github.io/Salute-Telegram/>.
-- GitHub Pages публикует файлы из корня `main` (source: branch `main`, path `/`). После пуша в `main` сайт обновляется за минуту-две; проверить можно `curl -s https://fdorichev.github.io/Salute-Telegram/app.js | sha1sum` и сравнить с локальным `app.js`.
+- Публикация: GitHub Pages с источником **GitHub Actions**. Workflow `.github/workflows/deploy.yml` на каждый push в `main` (и вручную через `workflow_dispatch`) запускает `npm ci`, `npm run build`, `node --check app.js`, кладёт `index.html`, `style.css`, `app.js` и `.nojekyll` в `_site` и деплоит через `actions/deploy-pages`.
+- После пуша в `main` сборка занимает минуту-две. Проверить можно `curl -s "https://fdorichev.github.io/Salute-Telegram/app.js?t=$(date +%s)" | sha1sum` и сравнить с локальным `app.js`, а статус запуска — через API `GET /repos/fdorichev/Salute-Telegram/actions/runs?per_page=1`.
 - Перед пушем всегда: `npm run build && node --check app.js` и коммит обновлённого `app.js` вместе с `src/`.
-- Альтернатива на будущее: если у токена появится право `workflow`, можно добавить GitHub Actions, который будет собирать `app.js` из `src/` и деплоить Pages автоматически (сейчас workflow в репозитории нет).
+- Для правки `.github/workflows/*` и настройки Pages через API токену нужен скоуп `workflow` (у текущего токена в `~/.config/opencode/github.env` есть `repo, workflow` и др.).
