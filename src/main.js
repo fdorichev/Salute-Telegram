@@ -107,6 +107,22 @@ function main() {
     onModal: (open) => {
       tg && tg.showBack(open);
     },
+    onTick: (kind) => {
+      audio.ensure();
+      audio.tick(kind);
+      tg && tg.haptic('select');
+    },
+    onVolume: (v) => {
+      audio.ensure();
+      audio.setVolume(v);
+    },
+    onMidnight: () => {
+      audio.ensure();
+      audio.chime(12, 1.2);
+      if (!finaleActive) startFinale();
+    },
+    onSave: () => saveFrame(),
+    onShare: () => shareSite(),
     isFinaleRunning,
   });
 
@@ -125,6 +141,7 @@ function main() {
 
   ui.setAuto(autoEnabled);
   ui.setSound(audio.enabled);
+  ui.setVolume(audio.volume);
 
   try {
     renderer = new THREE.WebGLRenderer({
@@ -355,6 +372,7 @@ function main() {
       return;
     }
     finaleActive = true;
+    audio.swell(1.8);
     finaleStart = elapsed;
     finalePlan = finaleTimeline(elapsed);
     finalePlan.sort((a, b) => a.at - b.at);
@@ -382,6 +400,51 @@ function main() {
     }
 
     if (local > 22.6) stopFinale();
+  }
+
+  async function saveFrame() {
+    // Render and read back in the same task: the buffer is not preserved.
+    post.render(0.016, elapsed);
+    const blob = await new Promise((resolve) => dom.canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return false;
+    const file = new File([blob], 'salute.png', { type: 'image/png' });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return true;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return true;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'salute.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
+  }
+
+  async function shareSite() {
+    const url = location.href.split(/[?#]/)[0];
+    const text = 'Зимний салют над ночным городом';
+    if (tg && tg.available && tg.share(url, text)) return 'shared';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Зимний салют', text, url });
+        return 'shared';
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return 'shared';
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      return 'copied';
+    } catch (e) {
+      return false;
+    }
   }
 
   function screenToSky(clientX, clientY) {

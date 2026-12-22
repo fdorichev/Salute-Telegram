@@ -9,6 +9,9 @@ export function initTelegram(handlers) {
       haptic() {},
       expand() {},
       bindBack() {},
+      share() {
+        return false;
+      },
     };
   }
 
@@ -62,5 +65,15 @@ export function initTelegram(handlers) {
       } catch (e) {}
     },
     bindBack() {},
+    share(url, text) {
+      try {
+        tg.openTelegramLink(
+          'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text)
+        );
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
   };
 }

@@ -34,7 +34,8 @@
 | Сцена, камера, свет, запуск, финал, авто-режим, `window.__salute` | `src/main.js` |
 | Звук (Web Audio, без файлов) | `src/audio.js` |
 | Telegram WebApp (BackButton, haptics, события, пауза) | `src/telegram.js` |
-| HUD: чипы, кнопки, модалки, idle-затемнение, лоадер | `src/ui.js`, `index.html`, `style.css` |
+| HUD: нижняя панель, листы («Залп», «Ещё»), отсчёт до Нового года, тосты, idle-затемнение, лоадер | `src/ui.js`, `index.html`, `style.css` |
+| Звук: профили залпов (`PROFILES`), колокол, фон города, громкость, звуки интерфейса | `src/audio.js` |
 | Сборка | `build.mjs` |
 
 ## Архитектура в двух словах
