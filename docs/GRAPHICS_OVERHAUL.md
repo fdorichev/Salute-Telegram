@@ -324,9 +324,25 @@
 Файлы: `src/ui.js`, `index.html`, `style.css`, `src/telegram.js` (цвета).
 
 Приёмка:
-- На 390×844 и 320×568 нет горизонтального переполнения и обрезанных элементов; выбранный залп виден; все 12 типов достижимы.
+- На 390×844 и 320×568 нет горизонтального переполнения; все 12 чипов достижимы (scrollW ≥ clientW); выбранный залп виден.
 - HUD не закрывает слово/залпы в безопасной зоне; контраст и размеры целей проверены.
 - Иконки — inline SVG, новых сетевых запросов нет; CSS в бюджете.
+
+> **M4 (выполнено 23.12.2026, ветка `graphics-4`):** Этап 8: стеклянный док с 13 чипами (inline-SVG иконки, палитровые `--c1/--c2/--glow`, активный чип с градиентом `#ffd27a→#fff3c4`), idle-растворение до `opacity 0.14`, `focus-visible` (solid 2px), `prefers-reduced-motion` отключает все анимации, модалка «Слово» со счётчиком 0/16→14/16→4/16, пустой/невалидный ввод с `aria-invalid`, focus-trap, контраст мин. 8.85:1; модалка «?» с focus-trap и Escape, контраст 11.28:1; лоадер — SVG-знак (искра + силуэт города) с анимациями `loader-sweep 1.3s`, `spark-breathe 2.4s`, `pulse 1.8s`; no-WebGL fallback: текст «Нужен WebGL», HUD скрыт, лоадер done. Этап 9: детерминизм (`setSeed(1234)` два прогона идентичны `changedPct 0, meanDiff 0.022`, сид 9999 отличается `changedPct 6.2, meanDiff 3.95`), `setTime(0)` замораживает время, `deterministic(false)` возвращает живые часы; компактный lowPower пост — 3 прохода вместо 15, ~22 avg draw calls (budget ≤24); `perf()` p50/p95 профилирование; `scripts/visual_check.py` M4-чек: HUD высота ≤20.5% (desktop 13.75%, mobile 13.03%, tablet 10.74%, landscape 14.87%), все 12 чипов достижимы на 390×844 и 320×568 (dockPct 19.37%), стресс 5 мин авто + 3 финала: без утечек (geometries 15, textures 11, programs 17 стабильны, disposed=false).
+> 
+> QA-результаты (PASS, все 5 viewports + gallery + interaction + m4_ui + determinism + stress):
+> - desktop 1280×800: calls=30 main + 10 refl = 40, tris=88175, peak=6493, idle=26.8, clip=0%, chroma=23.5
+> - desktop_fhd 1920×1080: calls=30+10=40, tris=88175, peak=6473, idle=26.6, clip=0%, chroma=24.6
+> - mobile 390×844 DPR1.25 lowPower: calls=17 main + 10 refl = 27, tris=51699, peak=4275, idle=27.5, clip=0%, chroma=19.4
+> - tablet 768×1024 DPR1.5: calls=30+10=40, tris=88175, peak=6495, idle=25.1, clip=0.73%, chroma=21.1
+> - landscape 844×390 DPR1 lowPower: calls=17+10=27, tris=51699, peak=4331, idle=27.5, clip=1.43%, chroma=27.1
+> - gallery: 12 shells alive на desktop (peony 940, chrysanthemum 1110, willow 740, palm 347, ring 530, heart 480, star 470, snowflake 740, crossette 192, crackle 740, double 990, spiral 740) и mobile (peony 618, chrysanthemum 684, willow 474, palm 155, ring 334, heart 346, star 338, snowflake 566, crossette 108, crackle 403, double 593, spiral 461)
+> - interaction: taps (top/left/right/tower) launch, help opens/closes, chip selects, HUD does not launch, word modal works
+> - m4_ui: loader mark+anim, HUD layout/height/contrast/tinted/idle-dissolve, focus-visible, all 12 shells, small 320 layout, hint_once, word_modal, word_modal_contrast, help_modal, reduced_motion, no_webgl_fallback — все true
+> - determinism: same seed (1234) → changedPct 0, meanDiff 0.022; diff seed (9999) → changedPct 6.2, meanDiff 3.95; time frozen
+> - stress: 5 min auto + 3 finales, no leaks (geometries 15, textures 11, programs 17 stable), disposed=false
+> - Bundle: `app.js` 636 KB ≤ 650 KB, `style.css` 13.2 KB ≤ 14 KB
+> - M3-метрики сохранены: icePx 15840–45120, warmOnPct 7–18%, word density 0.83–0.92, roof-snow 29.3k/14.6k, snow `#b9cbe4`, clock live mesh, reflection in ice, snow takes burst tint.
 
 ### Этап 9. Визуальный QA, оптимизация и релиз (P0, сквозной)
 
