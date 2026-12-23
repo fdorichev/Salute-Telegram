@@ -893,7 +893,7 @@ export function makeTextParticles(points, center, t0, basis) {
 
   // Keep spark size proportional to the word height so long words on narrow
   // phone screens stay readable instead of merging into blobs.
-  const sizeK = Math.max(0.5, Math.min(1, spanY / 8.5));
+  const sizeK = Math.max(0.5, Math.min(1.35, spanY / 8.5));
   const scatterCount = Math.max(12, Math.round(n * 0.065));
   const particles = [];
 

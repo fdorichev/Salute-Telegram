@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Визуальный QA-прогон «Салютницы» (M1 + M2).
+"""Визуальный QA-прогон «Салютницы» (M1 + M2 + M3).
 
 Playwright не входит в npm-зависимости проекта. Если он уже есть в окружении
 (например, в отдельном venv), скрипт можно запустить так:
@@ -11,6 +11,8 @@ Playwright не входит в npm-зависимости проекта. Ес�
 скриншоты и metrics.json в .cache/visual_check/ и печатает сводку проверок.
 Для M2 дополнительно снимает галерею всех 12 типов залпов, слово «2027» на
 desktop/mobile, пик активных частиц в финале и метрики ночного неба.
+Для M3 добавлены проверки льда/отражения (сравнение кадров с отражением и без),
+отклика снега на свет залпов, бюджета геометрии/шейдеров/текстур и плотности слова.
 """
 
 import argparse
@@ -107,7 +109,9 @@ BOUNDS_JS = """
   }
   const st = s.state();
   const rnd = (v) => +v.toFixed(4);
+  const quayPt = s.city.landmarks.wallBase.clone().project(s.camera);
   return {
+    quayY: rnd(0.5 - quayPt.y * 0.5),
     viewport: [vw, vh],
     fov: st.fov,
     lowPower: st.lowPower,
@@ -150,7 +154,8 @@ async ({ dataUrl, roofY }) => {
       sum += l; sumSq += l * l; cnt++;
       const nb = (lum(x - 1, y) + lum(x + 1, y) + lum(x, y - 1) + lum(x, y + 1)) * 0.25;
       if (l > 48 && l - nb > 14) stars++;
-      if (l > 150 && x < W * 0.62 && y < skyH * 0.85) moonArea++;
+      // The moon sits just above the roofline, so accept the whole visible sky strip.
+      if (l > 150 && x < W * 0.62 && y < skyH * 0.97) moonArea++;
       if (x > W * 0.18 && x < W * 0.82 && y > skyH * 0.12 && y < skyH * 0.85) {
         const i = (y * W + x) * 4;
         aurora += Math.max(0, d[i + 1] - (d[i] + d[i + 2]) * 0.5);
@@ -190,6 +195,159 @@ FINALE_STEP_JS = """
     if (live > peak) peak = live;
   }
   return peak;
+}
+"""
+
+# M3: ice reflection comparison (frame with mirror pass vs cleared mirror).
+ICE_DIFF_JS = """
+async ({ onUrl, offUrl, quayY, hudTop }) => {
+  const load = async (u) => {
+    const img = new Image();
+    img.src = u;
+    await img.decode();
+    const W = Math.min(480, img.width);
+    const H = Math.round((W * img.height) / img.width);
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, W, H);
+    return { W, H, d: ctx.getImageData(0, 0, W, H).data };
+  };
+  const a = await load(onUrl), b = await load(offUrl);
+  const W = a.W, H = a.H;
+  const y0 = Math.max(0, Math.round((quayY + 0.012) * H));
+  // On short landscape screens the HUD dock sits right under the quay, so
+  // measure the whole lower ice area (including the ice behind the glass dock).
+  const span = hudTop - quayY;
+  const y1 = span >= 0.06
+    ? Math.min(Math.round(0.985 * H), Math.round((hudTop - 0.008) * H))
+    : Math.round(0.985 * H);
+  let n = 0, lumOn = 0, lumOff = 0, warmOn = 0, warmOff = 0, changed = 0, diffSum = 0;
+  for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const r1 = a.d[i], g1 = a.d[i + 1], b1 = a.d[i + 2];
+    const r2 = b.d[i], g2 = b.d[i + 1], b2 = b.d[i + 2];
+    const l1 = 0.2126 * r1 + 0.7152 * g1 + 0.0722 * b1;
+    const l2 = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2;
+    lumOn += l1; lumOff += l2; n++;
+    if (r1 - b1 > 18 && l1 > 18) warmOn++;
+    if (r2 - b2 > 18 && l2 > 18) warmOff++;
+    const md = Math.max(Math.abs(r1 - r2), Math.abs(g1 - g2), Math.abs(b1 - b2));
+    diffSum += md;
+    if (md > 10) changed++;
+  }
+  const rnd = (v, p = 2) => +v.toFixed(p);
+  const nn = Math.max(1, n);
+  return {
+    icePx: n,
+    lumOn: rnd(lumOn / nn, 1),
+    lumOff: rnd(lumOff / nn, 1),
+    warmOnPct: rnd((100 * warmOn) / nn),
+    warmOffPct: rnd((100 * warmOff) / nn),
+    changedPct: rnd((100 * changed) / nn),
+    meanDiff: rnd(diffSum / nn),
+  };
+}
+"""
+
+# M3: does burst light tint the snow (coloured shift) without burning it white?
+BURST_TINT_JS = """
+async ({ idleUrl, burstUrl, roofY, quayY }) => {
+  const load = async (u) => {
+    const img = new Image();
+    img.src = u;
+    await img.decode();
+    const W = Math.min(480, img.width);
+    const H = Math.round((W * img.height) / img.width);
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, W, H);
+    return { W, H, d: ctx.getImageData(0, 0, W, H).data };
+  };
+  const a = await load(idleUrl), b = await load(burstUrl);
+  const W = a.W, H = a.H;
+  const y0 = Math.round((roofY + 0.02) * H), y1 = Math.round((quayY - 0.02) * H);
+  let snowN = 0, dR = 0, dG = 0, dB = 0, dSpread = 0, dLum = 0;
+  for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const r = a.d[i], g = a.d[i + 1], bl = a.d[i + 2];
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    if (bl > r + 6 && bl >= g - 2 && l > 32 && l < 150) {
+      const dr = b.d[i] - r, dg = b.d[i + 1] - g, db = b.d[i + 2] - bl;
+      snowN++;
+      dR += dr; dG += dg; dB += db;
+      dSpread += Math.max(dr, dg, db) - Math.min(dr, dg, db);
+      dLum += 0.2126 * dr + 0.7152 * dg + 0.0722 * db;
+    }
+  }
+  const rnd = (v, p = 2) => +v.toFixed(p);
+  const nn = Math.max(1, snowN);
+  return {
+    snowPx: snowN,
+    dR: rnd(dR / nn), dG: rnd(dG / nn), dB: rnd(dB / nn),
+    dLum: rnd(dLum / nn),
+    dSpread: rnd(dSpread / nn),
+  };
+}
+"""
+
+# M3: word density and footprint in the safe-sky band above the roofline.
+WORD_STATS_JS = """
+async ({ dataUrl, roofY }) => {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const W = Math.min(480, img.width);
+  const H = Math.round((W * img.height) / img.width);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const yLimit = Math.round(Math.min(0.46, Math.max(0.2, roofY - 0.03)) * H);
+  let cnt = 0, minX = W, maxX = 0, minY = H, maxY = 0, lumSum = 0;
+  for (let y = 0; y < yLimit; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const r = d[i], g = d[i + 1], bl = d[i + 2];
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    if (l > 95 && r > bl + 10 && r >= g - 6) {
+      cnt++; lumSum += l;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const rnd = (v, p = 3) => +v.toFixed(p);
+  return {
+    brightPx: cnt,
+    widthFrac: rnd((maxX - minX) / W),
+    heightFrac: rnd((maxY - minY) / H),
+    meanLum: cnt ? +((lumSum / cnt).toFixed(1)) : 0,
+  };
+}
+"""
+
+# M3: geometry/shader/texture budgets and city material/clock markers.
+SCENE_BUDGET_JS = """
+() => {
+  const s = window.__salute;
+  const prof = s.profile();
+  const snow = prof.find((x) => x.name === 'roof-snow');
+  const fw = prof.find((x) => x.name === 'fireworks');
+  const total = prof.reduce((a, x) => a + x.tris, 0);
+  const mesh = s.scene.getObjectByName('roof-snow');
+  const clock = s.scene.getObjectByName('clock');
+  return {
+    pieces: prof.length,
+    trisTotal: total,
+    trisWorld: total - (fw ? fw.tris : 0),
+    roofSnowVerts: snow ? snow.verts : 0,
+    snowHex: mesh && mesh.material.color ? '#' + mesh.material.color.getHexString() : null,
+    clockPresent: !!clock,
+    lowPower: s.state().lowPower,
+  };
 }
 """
 
@@ -289,31 +447,52 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     )
     layout = await page.evaluate(BOUNDS_JS)
     render = await page.evaluate(RENDER_JS)
+    render["frame"] = await page.evaluate("__salute.frameStats()")
+    scene_budget = await page.evaluate(SCENE_BUDGET_JS)
 
     shots = {}
     roof_y = layout["bounds"]["roofY"]
+    quay_y = layout["quayY"]
+    hud_top = layout["hudTop"]
     shots["idle"] = await shot(page, out_dir, f"{label}_01_idle")
-    sky_stats = await page.evaluate(
-        SKY_STATS_JS,
-        {
-            "dataUrl": "data:image/png;base64,"
-            + base64.b64encode((out_dir / f"{label}_01_idle.png").read_bytes()).decode("ascii"),
-            "roofY": roof_y,
-        },
-    )
+    idle_png = (out_dir / f"{label}_01_idle.png").read_bytes()
+    idle_url = "data:image/png;base64," + base64.b64encode(idle_png).decode("ascii")
+    sky_stats = await page.evaluate(SKY_STATS_JS, {"dataUrl": idle_url, "roofY": roof_y})
     shots["idle"]["sky"] = sky_stats
+
+    # M3: same idle frame with the planar mirror cleared, to measure what the
+    # ice reflection contributes (city, lamps, tower vs bare ice base).
+    await page.evaluate("__salute.setReflection(false);")
+    await shot(page, out_dir, f"{label}_01_idle_norefl")
+    norefl_png = (out_dir / f"{label}_01_idle_norefl.png").read_bytes()
+    norefl_url = "data:image/png;base64," + base64.b64encode(norefl_png).decode("ascii")
+    await page.evaluate("__salute.setReflection(true);")
+    ice_diff = await page.evaluate(
+        ICE_DIFF_JS,
+        {"onUrl": idle_url, "offUrl": norefl_url, "quayY": quay_y, "hudTop": hud_top},
+    )
     await page.evaluate("__salute.ui.hideHint()")
 
     await page.evaluate(
-        "__salute.launchSky('peony', -0.55, 0.48);"
-        "__salute.launchSky('heart', 0.55, 0.5);"
-        "__salute.launchSky('snowflake', 0.0, 0.84);"
+        "__salute.launchSky('peony', -0.55, 0.48, 0);"
+        "__salute.launchSky('heart', 0.55, 0.5, 1);"
+        "__salute.launchSky('snowflake', 0.0, 0.84, 2);"
         "__salute.advance(2.35);"
     )
     shots["bursts"] = await shot(page, out_dir, f"{label}_02_bursts")
+    bursts_png = (out_dir / f"{label}_02_bursts.png").read_bytes()
+    bursts_url = "data:image/png;base64," + base64.b64encode(bursts_png).decode("ascii")
+    burst_tint = await page.evaluate(
+        BURST_TINT_JS,
+        {"idleUrl": idle_url, "burstUrl": bursts_url, "roofY": roof_y, "quayY": quay_y},
+    )
 
     await page.evaluate("__salute.word('С НОВЫМ ГОДОМ'); __salute.advance(2.0);")
     shots["word"] = await shot(page, out_dir, f"{label}_03_word")
+    word_png = (out_dir / f"{label}_03_word.png").read_bytes()
+    word_url = "data:image/png;base64," + base64.b64encode(word_png).decode("ascii")
+    word_stats = await page.evaluate(WORD_STATS_JS, {"dataUrl": word_url, "roofY": roof_y})
+    shots["word"]["wordStats"] = word_stats
 
     await page.evaluate("__salute.finale()")
     # Step in small increments so timed finale events fire in order.
@@ -331,6 +510,10 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     clip_limit = 5.0 if layout["lowPower"] else 3.0
     particle_limit = 7000 if layout["lowPower"] else 12000
     sky = sky_stats
+    frame = render["frame"]
+    roof_limit = 18000 if layout["lowPower"] else 40000
+    world_limit = 32000 if layout["lowPower"] else 60000
+    avg_calls = frame["mainCalls"] + (frame["reflCalls"] * (0.5 if layout["lowPower"] else 1.0))
     checks = {
         "console_errors": not errors,
         "auto_targets_clear": (
@@ -347,6 +530,25 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "sky_moon_visible": sky["moonArea"] >= 8,
         "sky_clouds_visible": sky["skyStd"] >= 4.0,
         "sky_aurora_tint": sky["auroraTint"] >= 0.2,
+        "reflection_in_ice": (
+            ice_diff["icePx"] > 100
+            and ice_diff["changedPct"] >= 20.0
+            and ice_diff["meanDiff"] >= 8.0
+            and ice_diff["warmOnPct"] - ice_diff["warmOffPct"] >= 0.8
+        ),
+        "ice_dark_base": ice_diff["icePx"] > 100 and ice_diff["lumOff"] <= 45.0,
+        "snow_cool_material": scene_budget["snowHex"] == "#b9cbe4",
+        "clock_live_mesh": scene_budget["clockPresent"],
+        "snow_takes_burst_tint": (
+            burst_tint["snowPx"] >= 500
+            and burst_tint["dLum"] >= 0.4
+            and burst_tint["dSpread"] >= 0.8
+        ),
+        "word_density": word_stats["brightPx"] >= 600 and word_stats["widthFrac"] >= 0.35,
+        "roof_snow_budget": scene_budget["roofSnowVerts"] <= roof_limit,
+        "world_tris_budget": scene_budget["trisWorld"] <= world_limit,
+        "program_texture_budget": frame["programs"] <= 25 and frame["textures"] <= 24,
+        "draw_calls_budget": avg_calls <= 40.0,
     }
     await ctx.close()
     return {
@@ -354,6 +556,12 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "viewport": [vw, vh],
         "layout": layout,
         "render": render,
+        "m3": {
+            "ice": ice_diff,
+            "burstTint": burst_tint,
+            "word": word_stats,
+            "scene": scene_budget,
+        },
         "shots": shots,
         "finale_cursor": final["cursor"],
         "finale_peak_active": peak_active,
@@ -533,7 +741,7 @@ async def main():
                 f"clip={c['bursts']['clipPct']}% chroma={c['bursts']['meanChroma']} "
                 f"calls={res['render']['calls']} tris={res['render']['triangles']} "
                 f"peak={res['finale_peak_active']} sky={c['idle']['sky']} "
-                f"checks={res['checks']}"
+                f"m3={res['m3']} checks={res['checks']}"
             )
         results["gallery"] = []
         if args.gallery_only or not args.no_gallery:

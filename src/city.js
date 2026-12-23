@@ -2,7 +2,7 @@
 // embankment, lampposts and garlands. Everything is procedural.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CITY_SEED } from './config.js';
+import { CITY_SEED, LOW_POWER } from './config.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -20,7 +20,8 @@ const BASE_Y = 2.0;
 
 // Window atlas: 4x4 cells. 0-11 lit windows, 12-13 dark windows, 14-15 doors.
 const CELL = 256;
-const LIT_CELLS = 12;
+const LIT_CELLS = 11;
+const COLD_CELL = 11;
 
 function makeWindowAtlas(rand) {
   const canvas = document.createElement('canvas');
@@ -44,7 +45,8 @@ function makeWindowAtlas(rand) {
     const ox = (i % 4) * CELL;
     const oy = Math.floor(i / 4) * CELL;
     const door = i >= 14;
-    const lit = i < LIT_CELLS;
+    const lit = i <= COLD_CELL;
+    const cold = i === COLD_CELL;
     const arched = door || i % 3 === 1;
     const x = ox + 40;
     const y = oy + 14;
@@ -85,18 +87,26 @@ function makeWindowAtlas(rand) {
     ctx.clip();
 
     if (lit) {
-      const hue = 30 + rand() * 12;
+      const hue = cold ? 208 + rand() * 10 : 30 + rand() * 12;
       const g = ctx.createRadialGradient(x + w / 2, y + h * 0.62, 8, x + w / 2, y + h * 0.55, h * 0.75);
-      g.addColorStop(0, `hsl(${hue + 10}, 100%, 82%)`);
-      g.addColorStop(0.55, `hsl(${hue}, 98%, 62%)`);
-      g.addColorStop(1, `hsl(${hue - 12}, 85%, 36%)`);
+      if (cold) {
+        g.addColorStop(0, 'hsl(205, 55%, 90%)');
+        g.addColorStop(0.55, 'hsl(214, 48%, 64%)');
+        g.addColorStop(1, 'hsl(222, 42%, 34%)');
+      } else {
+        g.addColorStop(0, `hsl(${hue + 10}, 100%, 82%)`);
+        g.addColorStop(0.55, `hsl(${hue}, 98%, 62%)`);
+        g.addColorStop(1, `hsl(${hue - 12}, 85%, 36%)`);
+      }
       ctx.fillStyle = g;
       ctx.fillRect(x, y, w, h);
 
       const kind = i % 4;
       if (kind === 0 || kind === 2) {
         // Curtains.
-        ctx.fillStyle = kind === 0 ? 'rgba(150,34,30,0.82)' : 'rgba(240,215,170,0.6)';
+        ctx.fillStyle = cold
+          ? (kind === 0 ? 'rgba(70,100,150,0.55)' : 'rgba(190,215,245,0.45)')
+          : (kind === 0 ? 'rgba(150,34,30,0.82)' : 'rgba(240,215,170,0.6)');
         for (const side of [0, 1]) {
           const ex = side ? x + w : x;
           const dir = side ? -1 : 1;
@@ -111,7 +121,7 @@ function makeWindowAtlas(rand) {
       } else if (kind === 1) {
         // Christmas tree silhouette with baubles.
         const cx = x + w / 2;
-        ctx.fillStyle = 'rgba(16,58,34,0.95)';
+        ctx.fillStyle = cold ? 'rgba(26,44,78,0.92)' : 'rgba(16,58,34,0.95)';
         for (let t = 0; t < 3; t++) {
           const ty = y + h * (0.28 + t * 0.19);
           ctx.beginPath();
@@ -130,7 +140,7 @@ function makeWindowAtlas(rand) {
         }
       } else {
         // Lamp shade and a sill plant.
-        ctx.fillStyle = 'rgba(90,40,20,0.7)';
+        ctx.fillStyle = cold ? 'rgba(46,64,104,0.75)' : 'rgba(90,40,20,0.7)';
         ctx.fillRect(x + w / 2 - 3, y, 6, h * 0.22);
         ctx.beginPath();
         ctx.moveTo(x + w / 2 - 34, y + h * 0.34);
@@ -153,7 +163,7 @@ function makeWindowAtlas(rand) {
     ctx.restore();
 
     // Wooden frame.
-    ctx.strokeStyle = lit ? '#43261a' : '#565a70';
+    ctx.strokeStyle = lit ? (cold ? '#3a4a66' : '#43261a') : '#565a70';
     ctx.lineWidth = 12;
     outline(x, y, w, h, arched);
     ctx.stroke();
@@ -168,7 +178,7 @@ function makeWindowAtlas(rand) {
     // Sill with snow.
     ctx.fillStyle = '#6d687a';
     ctx.fillRect(x - 24, y + h, w + 48, 16);
-    ctx.fillStyle = '#e8f0ff';
+    ctx.fillStyle = '#b9cbe4';
     ctx.beginPath();
     ctx.moveTo(x - 24, y + h + 3);
     for (let k = 0; k <= 6; k++) ctx.lineTo(x - 24 + ((w + 48) * k) / 6, y + h - 6 - rand() * 12);
@@ -212,55 +222,69 @@ function makeClockTexture() {
   const ctx = canvas.getContext('2d');
   const c = size / 2;
 
-  const grad = ctx.createRadialGradient(c, c, 8, c, c, c);
-  grad.addColorStop(0, '#fff6d8');
-  grad.addColorStop(0.72, '#ffdca0');
-  grad.addColorStop(0.95, '#a8752f');
-  grad.addColorStop(1, 'rgba(60,40,15,0)');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(c, c, c * 0.95, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#3a2a12';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(c, c, c * 0.82, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#4a3418';
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const r1 = c * (i % 3 === 0 ? 0.6 : 0.7);
-    const r2 = c * 0.78;
-    ctx.lineWidth = i % 3 === 0 ? 7 : 4;
-    ctx.beginPath();
-    ctx.moveTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1);
-    ctx.lineTo(c + Math.cos(a) * r2, c + Math.sin(a) * r2);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = '#2e2110';
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 9;
-  ctx.beginPath();
-  ctx.moveTo(c, c);
-  ctx.lineTo(c + c * 0.05, c - c * 0.44);
-  ctx.stroke();
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(c, c);
-  ctx.lineTo(c + c * 0.42, c + c * 0.16);
-  ctx.stroke();
-
-  ctx.fillStyle = '#2e2110';
-  ctx.beginPath();
-  ctx.arc(c, c, 10, 0, Math.PI * 2);
-  ctx.fill();
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+
+  function draw() {
+    ctx.clearRect(0, 0, size, size);
+    const grad = ctx.createRadialGradient(c, c, 8, c, c, c);
+    grad.addColorStop(0, '#fff2cf');
+    grad.addColorStop(0.72, '#ffd79a');
+    grad.addColorStop(0.95, '#a8752f');
+    grad.addColorStop(1, 'rgba(60,40,15,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.95, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#3a2a12';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(c, c, c * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#4a3418';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r1 = c * (i % 3 === 0 ? 0.6 : 0.7);
+      const r2 = c * 0.78;
+      ctx.lineWidth = i % 3 === 0 ? 7 : 4;
+      ctx.beginPath();
+      ctx.moveTo(c + Math.cos(a) * r1, c + Math.sin(a) * r1);
+      ctx.lineTo(c + Math.cos(a) * r2, c + Math.sin(a) * r2);
+      ctx.stroke();
+    }
+
+    /* Live hands from the real wall clock. */
+    const now = new Date();
+    const minutes = now.getMinutes() + now.getSeconds() / 60;
+    const hours = (now.getHours() % 12) + minutes / 60;
+    const hand = (angle, len, width, color) => {
+      ctx.save();
+      ctx.translate(c, c);
+      ctx.rotate(angle);
+      ctx.strokeStyle = color;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(0, c * 0.14);
+      ctx.lineTo(0, -len);
+      ctx.stroke();
+      ctx.restore();
+    };
+    hand((hours / 12) * Math.PI * 2, c * 0.5, 11, '#2e2110');
+    hand((minutes / 60) * Math.PI * 2, c * 0.72, 7, '#2e2110');
+
+    ctx.fillStyle = '#2e2110';
+    ctx.beginPath();
+    ctx.arc(c, c, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    tex.needsUpdate = true;
+  }
+
+  draw();
+  return { texture: tex, update: draw };
 }
 
 // Warm street light spilling up the facades, baked into the shader.
@@ -298,7 +322,10 @@ function box(w, h, d, x, y, z, color) {
 
 // Rounded, lumpy snow pillow.
 function snowCap(w, h, d, x, y, z, rand) {
-  const geo = new THREE.BoxGeometry(w, h, d, Math.max(2, Math.ceil(w / 0.9)), 2, 2);
+  const sx = LOW_POWER
+    ? Math.max(1, Math.min(2, Math.ceil(w / 3.2)))
+    : Math.max(2, Math.min(4, Math.ceil(w / 2.4)));
+  const geo = new THREE.BoxGeometry(w, h, d, sx, 1, 1);
   const pos = geo.attributes.position;
   const phase = rand() * 6.28;
   for (let i = 0; i < pos.count; i++) {
@@ -331,12 +358,15 @@ function slope(x0, y0, x1, y1, thick, depth, z, lift) {
   return geo;
 }
 
-function atlasQuad(cell, w, h) {
+function atlasQuad(cell, w, h, flip) {
   const geo = new THREE.PlaneGeometry(w, h);
   const uv = geo.attributes.uv;
   const cx = cell % 4;
   const cy = 3 - Math.floor(cell / 4);
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, (cx + uv.getX(i)) / 4, (cy + uv.getY(i)) / 4);
+  for (let i = 0; i < uv.count; i++) {
+    const u = flip ? 1 - uv.getX(i) : uv.getX(i);
+    uv.setXY(i, (cx + u) / 4, (cy + uv.getY(i)) / 4);
+  }
   return geo;
 }
 
@@ -357,43 +387,73 @@ function makeSpillTexture() {
 }
 
 function makeSmoke(chimneys, rand) {
-  const perChimney = 9;
+  const maxSources = LOW_POWER ? 8 : 14;
+  const perChimney = LOW_POWER ? 5 : 10;
+  const sorted = chimneys.slice().sort((a, b) => a[0] - b[0]);
+  const chosen = [];
+  if (sorted.length) {
+    const n = Math.min(maxSources, sorted.length);
+    for (let i = 0; i < n; i++) {
+      const idx = Math.min(sorted.length - 1, Math.round(((i + 0.5) * sorted.length) / n - 0.5));
+      chosen.push(sorted[idx]);
+    }
+  }
   const positions = [];
   const phases = [];
-  for (const [x, y, z] of chimneys) {
+  const seeds = [];
+  for (const [x, y, z] of chosen) {
     const offset = rand();
+    const seed = rand();
     for (let i = 0; i < perChimney; i++) {
       positions.push(x, y, z);
-      phases.push(offset + i / perChimney);
+      phases.push(offset + i / perChimney + (rand() - 0.5) * 0.05);
+      seeds.push(seed + i * 0.137);
     }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(phases, 1));
+  geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
   const material = new THREE.ShaderMaterial({
     uniforms: { uTime: { value: 0 }, uPixelScale: { value: 900 } },
     vertexShader: /* glsl */ `
       attribute float aPhase;
+      attribute float aSeed;
       varying float vAlpha;
+      varying float vSeed;
+      varying float vT;
       uniform float uTime;
       uniform float uPixelScale;
       void main() {
-        float t = fract(aPhase + uTime * 0.11);
-        vec3 p = position + vec3(t * t * 3.2 + sin(aPhase * 23.0 + uTime) * 0.25, t * 5.5, 0.0);
+        float t = fract(aPhase + uTime * 0.075);
+        vec3 p = position + vec3(
+          t * t * 4.8 + sin(aPhase * 21.0 + uTime * 0.35) * 0.4 * t,
+          t * 6.6 - t * t * 0.5,
+          sin(aPhase * 11.0 + t * 3.0) * 0.5 * t
+        );
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        vAlpha = smoothstep(0.0, 0.12, t) * (1.0 - t) * 0.34;
-        gl_PointSize = clamp((0.8 + t * 2.6) * uPixelScale / max(-mv.z, 0.1), 1.0, 96.0);
+        vAlpha = smoothstep(0.0, 0.14, t) * pow(1.0 - t, 1.5) * 0.3;
+        vSeed = aSeed;
+        vT = t;
+        gl_PointSize = clamp((0.85 + t * 3.9) * uPixelScale / max(-mv.z, 0.1), 1.0, 140.0);
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
       varying float vAlpha;
+      varying float vSeed;
+      varying float vT;
       void main() {
-        float d = length(gl_PointCoord - 0.5);
-        float a = smoothstep(0.5, 0.05, d) * vAlpha;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(0.42, 0.48, 0.64, a);
+        vec2 p = gl_PointCoord - 0.5;
+        float d = length(p);
+        float n = sin(p.x * 9.0 + vSeed * 17.0 + vT * 4.0) * sin(p.y * 8.0 - vSeed * 11.0 + vT * 3.0);
+        n += 0.5 * sin(p.x * 21.0 - vSeed * 7.0 + p.y * 13.0);
+        float edge = smoothstep(0.5, 0.1, d + n * 0.045);
+        float a = edge * clamp(0.62 + 0.38 * n, 0.0, 1.0) * vAlpha;
+        if (a < 0.003) discard;
+        vec3 col = mix(vec3(0.19, 0.24, 0.35), vec3(0.32, 0.38, 0.53), vT);
+        gl_FragColor = vec4(col, a);
       }
     `,
     transparent: true,
@@ -449,8 +509,15 @@ function lampGlowMaterial() {
   });
 }
 
-const WALL_COLORS = ['#a8503c', '#c08a3e', '#5f8f7a', '#56749e', '#9a5670', '#b9a283', '#7d5a48', '#6c6f9c'];
-const ROOF_COLORS = ['#7a2f28', '#2f4f5c', '#4a3550', '#5a3a2a', '#33415e'];
+const WALL_COLORS = ['#5c443c', '#6a5638', '#3f544d', '#3a4a63', '#5c3f52', '#6d6355', '#4a3f38', '#45505f'];
+const ROOF_COLORS = ['#2b2529', '#263b45', '#35414f', '#3a3038', '#2e3a4f'];
+const GARLAND_COLORS = [
+  [2.0, 1.35, 0.55],
+  [1.9, 0.5, 0.35],
+  [1.9, 1.6, 0.6],
+  [0.6, 1.0, 1.9],
+  [0.5, 1.7, 0.8],
+];
 
 export function createCity() {
   const rand = mulberry32(CITY_SEED);
@@ -483,22 +550,69 @@ export function createCity() {
     glowPhases.push(rand());
   };
 
-  // One window: atlas quad plus, for lit ones, a soft halo on the wall.
+  // Per-house state used for window tone and facade halos.
+  const cur = { detailed: false, tone: 1 };
+
+  // One window: atlas quad plus, for warm lit windows of the front row, a
+  // soft halo on the wall (baked away on low-power).
   const addWindow = (x, y, z, w, h, side, cell) => {
-    const lit = cell < LIT_CELLS || cell > 13;
-    const quad = atlasQuad(cell, w, h);
+    const cold = cell === COLD_CELL;
+    const lit = cell <= 11 || cell > 13;
+    const quad = atlasQuad(cell, w * (0.94 + rand() * 0.1), h, rand() < 0.5);
     if (side) quad.rotateY(side * Math.PI * 0.5);
     quad.translate(x, y, z);
-    const tone = lit ? 0.95 + rand() * 0.4 : 0.75;
-    windowGeo.push(paint(quad, new THREE.Color(tone, tone, tone)));
-    if (lit && !side) {
-      const halo = new THREE.PlaneGeometry(w * 2.6, h * 2.3);
-      halo.translate(x, y - h * 0.18, z - 0.02);
+    const base = lit ? (cold ? 0.78 + rand() * 0.16 : 0.95 + rand() * 0.34) : 0.62 + rand() * 0.12;
+    const tone = base * cur.tone;
+    windowGeo.push(
+      paint(
+        quad,
+        cold ? new THREE.Color(tone * 0.82, tone * 0.94, tone * 1.12) : new THREE.Color(tone, tone * 0.97, tone * 0.9)
+      )
+    );
+    if (cur.detailed && lit && !cold && !side && !LOW_POWER) {
+      const halo = new THREE.PlaneGeometry(w * 2.4, h * 2.1);
+      halo.translate(x, y - h * 0.16, z - 0.02);
       spill.push(halo);
     }
   };
 
-  const windowCell = () => (rand() < 0.62 ? Math.floor(rand() * LIT_CELLS) : 12 + Math.floor(rand() * 2));
+  // 34% warm lit, 8% cool moon-lit, 58% dark (doors are added separately).
+  const windowCell = () => {
+    const r = rand();
+    if (r < 0.08) return COLD_CELL;
+    if (r < 0.42) return Math.floor(rand() * LIT_CELLS);
+    return 12 + Math.floor(rand() * 2);
+  };
+
+  const WIRE_DARK = new THREE.Color('#111827');
+  const WIRE_WARM = new THREE.Color('#3b2a1e');
+  const addWire = (x0, y0, x1, y1, z, thick, color) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    const g = new THREE.BoxGeometry(len + thick, thick, thick);
+    g.rotateZ(Math.atan2(dy, dx));
+    g.translate((x0 + x1) / 2, (y0 + y1) / 2, z);
+    detailGeo.push(paint(g, color || WIRE_DARK));
+  };
+
+  const addGarland = (x0, x1, y, z, sag, bulbs) => {
+    const pt = (t) => [x0 + (x1 - x0) * t, y - Math.sin(t * Math.PI) * sag];
+    const wire = 8;
+    let [px, py] = pt(0);
+    for (let i = 1; i <= wire; i++) {
+      const [nx, ny0] = pt(i / wire);
+      const ny = ny0 + 0.02;
+      addWire(px, py, nx, ny, z, 0.06, WIRE_WARM);
+      px = nx;
+      py = ny;
+    }
+    for (let i = 1; i < bulbs; i++) {
+      const [gx, gy] = pt(i / bulbs);
+      const c = GARLAND_COLORS[Math.floor(rand() * GARLAND_COLORS.length)];
+      addGlow(gx, gy - 0.06, z + 0.02, c, 0.62);
+    }
+  };
 
   // Body with wall texture scaled to world units.
   const addBody = (w, h, d, x, z, color) => {
@@ -514,9 +628,10 @@ export function createCity() {
   };
 
   const addIcicles = (x0, x1, y, z) => {
-    for (let x = x0; x < x1; x += 0.22 + rand() * 0.35) {
-      const len = 0.18 + rand() * rand() * 0.95;
-      const cone = new THREE.ConeGeometry(0.055, len, 4);
+    if (LOW_POWER) return;
+    for (let x = x0; x < x1; x += 0.42 + rand() * 0.55) {
+      const len = 0.18 + rand() * rand() * 0.9;
+      const cone = new THREE.ConeGeometry(0.06, len, 4, 1, true);
       cone.rotateX(Math.PI);
       cone.translate(x, y - len / 2, z);
       snow.push(cone.toNonIndexed());
@@ -524,18 +639,20 @@ export function createCity() {
   };
 
   const addChimney = (x, y, z) => {
-    trim.push(box(0.8, 2.2, 0.8, x, y + 1.1, z, new THREE.Color('#6b3b33')));
+    trim.push(box(0.8, 2.2, 0.8, x, y + 1.1, z, new THREE.Color('#3a2d2a')));
     snow.push(snowCap(1.05, 0.4, 1.05, x, y + 2.38, z, rand));
-    if (rand() < 0.6) chimneys.push([x, y + 2.7, z]);
+    if (rand() < 0.65 && z > -52) chimneys.push([x, y + 2.7, z]);
   };
 
   // style: 0 gable, 1 stepped gable, 2 mansard, 3 flat with parapet.
-  const addHouse = (cx, z, w, h, d, style, detailed) => {
+  const addHouse = (cx, z, w, h, d, style, detailed, rowIdx) => {
     const color = new THREE.Color(pick(WALL_COLORS));
     const roofColor = new THREE.Color(pick(ROOF_COLORS));
-    const stone = color.clone().lerp(WHITE, 0.35);
+    const stone = color.clone().lerp(WHITE, 0.28);
     const top = BASE_Y + h;
     const front = z + d / 2;
+    cur.detailed = detailed;
+    cur.tone = 0.82 + rand() * 0.36;
     addBody(w, h, d, cx, z, color);
 
     // Cornices between floors.
@@ -544,16 +661,19 @@ export function createCity() {
     for (let f = 1; f <= floors; f++) {
       const y = BASE_Y + f * floorH - 0.08;
       trim.push(box(w + 0.35, f === floors ? 0.36 : 0.18, d + 0.35, cx, y, z, stone));
-      if (detailed && f < floors) snow.push(snowCap(w + 0.4, 0.14, 0.32, cx, y + 0.14, front + 0.14, rand));
+      if (detailed && f < floors && !LOW_POWER) {
+        snow.push(snowCap(w + 0.4, 0.14, 0.32, cx, y + 0.14, front + 0.14, rand));
+      }
     }
 
-    // Windows and the door.
+    // Windows and the door. Back-row lower floors are hidden, so skip them.
     const cols = Math.max(2, Math.floor(w / 2.3));
     const colW = w / cols;
     const winW = Math.min(1.7, colW * 0.76);
     const winH = Math.min(2.2, floorH * 0.7);
     const doorCol = Math.floor(rand() * cols);
-    for (let f = 0; f < floors; f++) {
+    const minFloor = rowIdx === 0 ? Math.max(0, floors - 2) : 0;
+    for (let f = minFloor; f < floors; f++) {
       for (let c = 0; c < cols; c++) {
         const x = cx - w / 2 + colW * (c + 0.5);
         const y = BASE_Y + floorH * (f + 0.5);
@@ -566,17 +686,25 @@ export function createCity() {
         }
       }
       // Side wall that faces the middle of the scene.
-      const side = cx > 0 ? -1 : 1;
-      for (let c = 0; c < Math.floor(d / 2.6); c++) {
-        const wz = z - d / 2 + (d / Math.floor(d / 2.6)) * (c + 0.5);
-        addWindow(cx + side * (w / 2 + 0.06), BASE_Y + floorH * (f + 0.5), wz, winW, winH, side, windowCell());
+      const hasSides = rowIdx >= 1 && (!LOW_POWER || rowIdx === 2);
+      if (hasSides) {
+        const side = cx > 0 ? -1 : 1;
+        const sideCols = Math.floor(d / 2.6);
+        for (let c = 0; c < sideCols; c++) {
+          const wz = z - d / 2 + (d / sideCols) * (c + 0.5);
+          addWindow(cx + side * (w / 2 + 0.06), BASE_Y + floorH * (f + 0.5), wz, winW, winH, side, windowCell());
+        }
       }
+    }
+
+    if (detailed && !LOW_POWER && rand() < 0.55) {
+      addGarland(cx - w / 2 + 0.4, cx + w / 2 - 0.4, top - 0.48, front + 0.16, 0.42, 14);
     }
 
     if (style === 3) {
       trim.push(box(w + 0.5, 0.7, d + 0.5, cx, top + 0.35, z, stone));
       snow.push(snowCap(w + 0.6, 0.9, d + 0.6, cx, top + 0.95, z, rand));
-      addIcicles(cx - w / 2, cx + w / 2, top, front + 0.25);
+      if (detailed) addIcicles(cx - w / 2, cx + w / 2, top, front + 0.25);
       if (rand() < 0.7) addChimney(cx + (rand() - 0.5) * w * 0.6, top + 0.8, z);
       noteRoof(cx, top + 1.9, z);
       return;
@@ -584,24 +712,39 @@ export function createCity() {
 
     const hw = w / 2;
     if (style === 1) {
-      // Stepped gable in wall color with snow on every step.
+      // True stepped gable: one extruded stepped silhouette with snow on ledges.
       const steps = 4;
-      const stepH = Math.min(1.3, w * 0.14);
-      for (let s = 0; s < steps; s++) {
-        const sw = w * (1 - s / (steps + 0.4));
-        const y = top + s * stepH;
-        walls.push(paint(new THREE.BoxGeometry(sw, stepH, 0.9).translate(cx, y + stepH / 2, front - 0.45), color));
-        trim.push(box(sw + 0.2, 0.16, 1.05, cx, y + stepH, front - 0.45, stone));
-        snow.push(snowCap(sw + 0.2, 0.42, 1.1, cx, y + stepH + 0.24, front - 0.45, rand));
-      }
-      addWindow(cx, top + stepH * 1.1, front + 0.06, 1.4, 1.7, 0, 1 + 3 * Math.floor(rand() * 4));
+      const stepH = Math.min(1.35, w * 0.13);
+      const halfs = [hw, hw * 0.72, hw * 0.46, hw * 0.24];
+      const pts = [
+        [-halfs[0], 0], [-halfs[0], stepH],
+        [-halfs[1], stepH], [-halfs[1], stepH * 2],
+        [-halfs[2], stepH * 2], [-halfs[2], stepH * 3],
+        [-halfs[3], stepH * 3], [-halfs[3], stepH * 4],
+        [halfs[3], stepH * 4], [halfs[3], stepH * 3],
+        [halfs[2], stepH * 3], [halfs[2], stepH * 2],
+        [halfs[1], stepH * 2], [halfs[1], stepH],
+        [halfs[0], stepH], [halfs[0], 0],
+      ];
+      walls.push(paint(prism(pts, d - 0.2, cx, top, z), color));
       const rh = stepH * steps * 0.72;
       for (const dir of [-1, 1]) {
         trim.push(paint(slope(cx + dir * hw, top, cx, top + rh, 0.3, d - 1, z - 0.5, 0), roofColor));
-        snow.push(slope(cx + dir * hw, top, cx, top + rh, 0.38, d - 1, z - 0.5, 0.3).toNonIndexed());
+        snow.push(slope(cx + dir * hw, top, cx, top + rh, 0.36, d - 1, z - 0.5, 0.28).toNonIndexed());
       }
-      addChimney(cx + w * 0.28, top + rh * 0.4, z - d * 0.2);
-      noteRoof(cx, top + rh + 0.6, z);
+      for (let st = 0; st < steps - 1; st++) {
+        const y = top + (st + 1) * stepH;
+        const ledge = Math.abs(halfs[st] - halfs[st + 1]) + 0.24;
+        for (const dir of [-1, 1]) {
+          const xm = cx + dir * (halfs[st] + halfs[st + 1]) * 0.5;
+          snow.push(snowCap(ledge, 0.34, d + 0.2, xm, y + 0.17, z, rand));
+        }
+      }
+      snow.push(snowCap(halfs[3] * 2 + 0.3, 0.42, d + 0.2, cx, top + steps * stepH + 0.2, z, rand));
+      addWindow(cx, top + stepH * 1.9, z + (d - 0.2) / 2 + 0.04, 1.1, 1.4, 0, 1 + 3 * Math.floor(rand() * 4));
+      addChimney(cx + w * 0.2, top + rh * 0.5, z - d * 0.2);
+      if (detailed) addIcicles(cx - hw, cx + hw, top, front + 0.22);
+      noteRoof(cx, top + steps * stepH + 0.7, z);
       return;
     }
 
@@ -619,9 +762,7 @@ export function createCity() {
       snow.push(slope(cx + ax, top + ay, cx + bx, top + by, 0.42, d + 0.6, z, 0.42).toNonIndexed());
     }
     snow.push(snowCap(1.3, 0.6, d + 0.6, cx, top + rh + 0.5, z, rand));
-    addIcicles(cx - hw - 0.3, cx - hw + 0.5, top, front + 0.4);
-    addIcicles(cx + hw - 0.5, cx + hw + 0.3, top, front + 0.4);
-    addIcicles(cx - hw, cx + hw, top - 0.2, front + 0.22);
+    if (detailed) addIcicles(cx - hw, cx + hw, top - 0.2, front + 0.22);
     addWindow(cx, top + rh * 0.36, front + 0.06, 1.3, 1.6, 0, 1 + 3 * Math.floor(rand() * 4));
     if (rand() < 0.8) addChimney(cx + (rand() < 0.5 ? -1 : 1) * w * 0.26, top + rh * 0.45, z - d * 0.2);
     noteRoof(cx, top + rh + 0.8, z);
@@ -651,7 +792,7 @@ export function createCity() {
       previous = style;
       // Keep the plaza in front of the clock tower clear on the near rows.
       if (!(Math.abs(cx - towerX) < 10 && r >= 1)) {
-        addHouse(cx, cz, w, h, d, style, row.detailed);
+        addHouse(cx, cz, w, h, d, style, row.detailed, r);
       }
       x += w + row.gap + rand() * 1.2;
     }
@@ -688,22 +829,24 @@ export function createCity() {
   snowTip.translate(towerX, towerTop + 10.2, towerZ);
   snow.push(snowTip.toNonIndexed());
   addIcicles(towerX - towerW / 2, towerX + towerW / 2, towerTop, towerFront + 0.75);
+  snow.push(snowCap(1.9, 0.34, 0.55, towerX, towerTop - 7.2 + 2.9, towerFront + 0.42, rand));
 
   const spireTip = new THREE.CylinderGeometry(0.05, 0.12, 4.2, 6);
   spireTip.translate(towerX, towerTop + 14, towerZ);
-  detailGeo.push(spireTip);
+  detailGeo.push(paint(spireTip, new THREE.Color('#3b3f52')));
   addGlow(towerX, towerTop + 16.2, towerZ, [2.4, 1.7, 0.6], 2.2);
 
-  // Clock face, facing the river.
+  // Clock face, facing the river, with hands driven by the real wall clock.
   const clockTex = makeClockTexture();
   const clockMat = new THREE.MeshBasicMaterial({
-    map: clockTex,
+    map: clockTex.texture,
     color: new THREE.Color(1.1, 0.98, 0.8),
     transparent: true,
     fog: false,
   });
   const clockY = towerTop - 7.2;
   const clock = new THREE.Mesh(new THREE.CircleGeometry(2.8, 48), clockMat);
+  clock.name = 'clock';
   clock.position.set(towerX, clockY, towerFront + 0.3);
   group.add(clock);
   const rim = new THREE.TorusGeometry(2.8, 0.28, 8, 48);
@@ -713,45 +856,51 @@ export function createCity() {
   // Snowy quay the town stands on.
   snow.push(snowCap(236, 0.5, 46, 0, BASE_Y - 0.25, -45.5, rand));
 
-  const snowMat = new THREE.MeshStandardMaterial({ color: 0xe4edff, roughness: 0.9 });
-  addStreetGlow(snowMat, 0.1);
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a3142, roughness: 0.9, metalness: 0.1 });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x323b4f, roughness: 0.95, metalness: 0.02 });
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xb9cbe4, roughness: 0.92 });
+  addStreetGlow(snowMat, 0.06);
 
-  // Embankment wall and snow cap.
-  const wall = new THREE.Mesh(new THREE.BoxGeometry(236, 2.6, 1.6), stoneMat);
-  wall.position.set(0, 1.3, -22.2);
-  group.add(wall);
+  // Embankment wall and snow cap (merged into trim/snow meshes).
+  trim.push(box(236, 2.6, 1.6, 0, 1.3, -22.2, new THREE.Color('#232b3d')));
+  snow.push(new THREE.BoxGeometry(236.4, 0.28, 1.9).translate(0, 2.7, -22.2).toNonIndexed());
 
-  const wallCap = new THREE.Mesh(new THREE.BoxGeometry(236.4, 0.28, 1.9), snowMat);
-  wallCap.position.set(0, 2.7, -22.2);
-  group.add(wallCap);
-
-  // Lampposts along the embankment.
+  // Lampposts along the embankment, with sagging wires and garland swags.
   for (let x = -104; x <= 104; x += 18) {
     const pole = new THREE.CylinderGeometry(0.09, 0.16, 4.6, 7);
     pole.translate(x, 2.3, -21.1);
-    detailGeo.push(pole);
+    detailGeo.push(paint(pole, new THREE.Color('#161e2e')));
 
     const arm = new THREE.BoxGeometry(0.7, 0.09, 0.09);
     arm.translate(x + 0.28, 4.55, -21.1);
-    detailGeo.push(arm);
+    detailGeo.push(paint(arm, new THREE.Color('#161e2e')));
 
     glowPositions.push(x + 0.6, 4.45, -21.1);
     glowColors.push(2.2, 1.35, 0.55);
-    glowSizes.push(2.6);
+    glowSizes.push(2.8);
     glowPhases.push(rand());
 
-    // Garland swag to the next lamp.
-    for (let i = 1; i < 16; i++) {
-      const t = i / 16;
-      const gx = x + t * 18;
-      const gy = 4.35 - Math.sin(t * Math.PI) * 0.75;
-      glowPositions.push(gx, gy, -21.1);
-      const warm = i % 3 === 0 ? [1.7, 1.4, 0.5] : i % 3 === 1 ? [1.8, 0.5, 0.35] : [0.6, 0.9, 1.8];
-      glowColors.push(warm[0], warm[1], warm[2]);
-      glowSizes.push(0.42);
-      glowPhases.push(rand());
+    if (x < 104) {
+      // Garland swag to the next lamp.
+      const swag = (t) => [x + t * 18, 4.35 - Math.sin(t * Math.PI) * 0.75];
+      const bulbs = LOW_POWER ? 10 : 15;
+      for (let i = 1; i < bulbs; i++) {
+        const [gx, gy] = swag(i / bulbs);
+        glowPositions.push(gx, gy, -21.1);
+        const warm = i % 3 === 0 ? [1.7, 1.4, 0.5] : i % 3 === 1 ? [1.8, 0.5, 0.35] : [0.6, 0.9, 1.8];
+        glowColors.push(warm[0], warm[1], warm[2]);
+        glowSizes.push(0.5);
+        glowPhases.push(rand());
+      }
+      // Thin wire just above the bulbs.
+      const segs = LOW_POWER ? 5 : 8;
+      let px = x;
+      let py = 4.45;
+      for (let i = 1; i <= segs; i++) {
+        const [nx, ny0] = swag(i / segs);
+        const ny = ny0 + 0.1;
+        addWire(px, py, nx, ny, -21.08, 0.07, WIRE_WARM);
+        px = nx;
+        py = ny;
+      }
     }
   }
 
@@ -764,30 +913,32 @@ export function createCity() {
   };
 
   const wallMat = new THREE.MeshStandardMaterial({ map: makeWallTexture(rand), vertexColors: true, roughness: 0.92 });
-  addStreetGlow(wallMat, 0.34);
-  const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-  addStreetGlow(trimMat, 0.3);
+  addStreetGlow(wallMat, 0.12);
+  const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 });
+  addStreetGlow(trimMat, 0.09);
 
   addMesh(walls, wallMat, 'buildings');
-  addMesh(trim, trimMat, 'trim');
+  addMesh(trim.concat(detailGeo), trimMat, 'trim');
   addMesh(snow, snowMat, 'roof-snow');
-  addMesh(detailGeo, darkMat, 'details');
   addMesh(
     windowGeo,
     new THREE.MeshBasicMaterial({ map: makeWindowAtlas(rand), vertexColors: true, alphaTest: 0.5 }),
     'windows'
   );
-  addMesh(
-    spill,
-    new THREE.MeshBasicMaterial({
-      map: makeSpillTexture(),
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-    'window-light'
-  );
+  let spillMesh = null;
+  if (!LOW_POWER && spill.length) {
+    spillMesh = addMesh(
+      spill,
+      new THREE.MeshBasicMaterial({
+        map: makeSpillTexture(),
+        transparent: true,
+        opacity: 0.32,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      'window-light'
+    );
+  }
 
   const smoke = makeSmoke(chimneys, rand);
   group.add(smoke);
@@ -803,10 +954,16 @@ export function createCity() {
   glow.frustumCulled = false;
   group.add(glow);
 
+  const hiddenInReflection = [smoke];
+  if (spillMesh) hiddenInReflection.push(spillMesh);
+
+  let lastClock = -999;
+
   return {
     group,
     glowMaterial: glowMat,
     smokeMaterial: smoke.material,
+    hiddenInReflection,
     landmarks: {
       towerTop: new THREE.Vector3(towerX, towerTop + 16.2, towerZ),
       towerMid: new THREE.Vector3(towerX, towerTop - 7.2, towerZ),
@@ -820,6 +977,10 @@ export function createCity() {
     update(time) {
       glowMat.uniforms.uTime.value = time;
       smoke.material.uniforms.uTime.value = time;
+      if (time - lastClock > 10 || time < lastClock) {
+        lastClock = time;
+        clockTex.update();
+      }
     },
   };
 }

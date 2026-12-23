@@ -112,9 +112,22 @@ function main() {
   let projY = 0;
 
   let reflectionRT = null;
-  let reflectionScene = null;
   let reflectionEnabled = true;
-  const horizonVec = new THREE.Vector3();
+  let reflectionCleared = false;
+  // Planar mirror of the ice plane (y = ICE_Y): a mirrored camera renders the
+  // city, trees, sky and fireworks into a half-res target for the ice shader.
+  const ICE_Y = 0.01;
+  const REFL_SCALE = LOW_POWER ? 0.35 : 0.5;
+  const reflCamera = new THREE.PerspectiveCamera();
+  const reflMatrix = new THREE.Matrix4();
+  const reflPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -ICE_Y);
+  const reflClip = new THREE.Vector4();
+  const reflQ = new THREE.Vector4();
+  const reflTmpA = new THREE.Vector3();
+  const reflTmpB = new THREE.Vector3();
+  const reflTmpC = new THREE.Vector3();
+  const reflTmpD = new THREE.Vector3();
+  const reflHidden = [];
 
   const dom = {
     canvas: document.getElementById('scene'),
@@ -127,8 +140,8 @@ function main() {
   const ui = new UI({
     onWord: (text) => {
       audio.ensure();
-      launchWord(text);
       ui.hideHint();
+      launchWord(text);
       tg && tg.haptic('light');
     },
     onFinale: () => startFinale(),
@@ -226,23 +239,17 @@ function main() {
   reflectionRT = new THREE.WebGLRenderTarget(64, 64, {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
-    depthBuffer: false,
+    depthBuffer: true,
     stencilBuffer: false,
   });
   reflectionRT.texture.minFilter = THREE.LinearFilter;
   reflectionRT.texture.magFilter = THREE.LinearFilter;
   reflectionRT.texture.generateMipmaps = false;
 
-  // Reflection pass: sky + fireworks from the main camera, screen-space.
-  reflectionScene = new THREE.Scene();
-  const reflectionSky = sky.mesh.clone();
-  reflectionSky.name = 'sky-reflection';
-  reflectionScene.add(reflectionSky);
-
-  const reflectionMesh = new THREE.Mesh(particles.geometry, particles.material);
-  reflectionMesh.frustumCulled = false;
-  reflectionMesh.renderOrder = 10;
-  reflectionScene.add(reflectionMesh);
+  // Meshes skipped by the mirror pass (the ice itself is hidden separately).
+  const hiddenInReflection = city.hiddenInReflection || [];
+  if (terrain.sparkles) hiddenInReflection.push(terrain.sparkles);
+  if (terrain.snowfall) hiddenInReflection.push(terrain.snowfall);
 
   terrain.reflectionUniform.value = reflectionRT.texture;
 
@@ -280,7 +287,14 @@ function main() {
     let hudTop = 0.86;
     if (hint) {
       const r = hint.getBoundingClientRect();
-      if (r.height > 0) top = Math.min(0.22, (r.bottom + 10) / vh);
+      const hud = document.getElementById('hud');
+      const hintGone =
+        hint.classList.contains('is-hidden') || (hud && hud.classList.contains('is-idle'));
+      if (!hintGone && r.height > 0) {
+        top = Math.min(0.22, (r.bottom + Math.min(10, vh * 0.025)) / vh);
+      } else {
+        top = 0.04;
+      }
     }
     if (bottom) {
       const r = bottom.getBoundingClientRect();
@@ -328,8 +342,8 @@ function main() {
     skyZone.bottom = Math.max(top + 0.12, Math.min(hudLayout.hudTop - 0.02, roofY - 0.015));
     skyZone.wordLeft = 0.06;
     skyZone.wordRight = 0.94;
-    skyZone.wordTop = top + 0.01;
-    skyZone.wordBottom = Math.max(top + 0.09, Math.min(skyZone.bottom - 0.02, spireY - 0.025));
+    skyZone.wordTop = top + 0.004;
+    skyZone.wordBottom = Math.max(top + 0.09, Math.min(skyZone.bottom - 0.02, spireY - 0.022));
   }
 
   function skyPointFromScreen(sx, sy, dist, out) {
@@ -409,7 +423,8 @@ function main() {
     if (terrain.sparkleMaterial) terrain.sparkleMaterial.uniforms.uPixelScale.value = pixelScale;
 
     terrain.iceUniforms.uResolution.value.set(bw, bh);
-    reflectionRT.setSize(Math.max(2, Math.floor(bw * 0.5)), Math.max(2, Math.floor(bh * 0.5)));
+    reflectionRT.setSize(Math.max(2, Math.floor(bw * REFL_SCALE)), Math.max(2, Math.floor(bh * REFL_SCALE)));
+    reflectionCleared = false;
   }
 
   applySize();
@@ -493,6 +508,10 @@ function main() {
     const text = (rawText || '').trim();
     if (!text) return false;
 
+    // The hint pill hides on launch, freeing the top of the sky for the word
+    // (this matters most on short landscape screens).
+    measureHud();
+    updateSkyBounds();
     refreshCameraBasis();
     const right = camRight;
     const up = camUp;
@@ -512,8 +531,8 @@ function main() {
 
     const sampled = sampleText(wrapWordForScreen(text), {
       maxWidth: Math.max(6, bandW * 0.94),
-      maxHeight: Math.max(2.2, bandH * 0.88),
-      maxPoints: LOW_POWER ? 1000 : 1700,
+      maxHeight: Math.max(2.2, bandH * 0.93),
+      maxPoints: LOW_POWER ? 1250 : 1700,
     });
     if (!sampled.points.length) return false;
 
@@ -708,20 +727,84 @@ function main() {
     city.update(t);
   }
 
-  function updateHorizon() {
-    camera.getWorldDirection(tmpVec);
-    tmpVec.y = 0;
-    if (tmpVec.lengthSq() < 1e-6) return;
-    tmpVec.normalize();
-    horizonVec.copy(camera.position).addScaledVector(tmpVec, 4000);
-    horizonVec.project(camera);
-    terrain.iceUniforms.uHorizonY.value = Math.max(0.02, Math.min(0.98, horizonVec.y * 0.5 + 0.5));
+  // Mirror the main camera across the ice plane and build an oblique near
+  // plane at the water level, so nothing below the ice leaks into the mirror.
+  function updateReflectionCamera() {
+    reflCamera.position.set(camPos.x, 2 * ICE_Y - camPos.y, camPos.z);
+    camera.getWorldDirection(reflTmpA);
+    reflTmpA.y = -reflTmpA.y;
+    reflTmpB.copy(reflCamera.position).add(reflTmpA);
+    const e = camera.matrixWorld.elements;
+    reflCamera.up.set(e[4], -e[5], e[6]);
+    reflCamera.lookAt(reflTmpB);
+    reflCamera.near = camera.near;
+    reflCamera.far = camera.far;
+    reflCamera.updateMatrixWorld();
+
+    reflMatrix.set(
+      0.5, 0.0, 0.0, 0.5,
+      0.0, 0.5, 0.0, 0.5,
+      0.0, 0.0, 0.5, 0.5,
+      0.0, 0.0, 0.0, 1.0
+    );
+    reflMatrix.multiply(camera.projectionMatrix);
+    reflMatrix.multiply(reflCamera.matrixWorldInverse);
+    terrain.iceUniforms.uReflMatrix.value.copy(reflMatrix);
+
+    // Oblique near-plane clipping (Lengyel), same as THREE.Reflector.
+    reflCamera.projectionMatrix.copy(camera.projectionMatrix);
+    reflPlane.setFromNormalAndCoplanarPoint(reflTmpC.set(0, 1, 0), reflTmpD.set(0, ICE_Y, 0));
+    reflPlane.applyMatrix4(reflCamera.matrixWorldInverse);
+    reflClip.set(reflPlane.normal.x, reflPlane.normal.y, reflPlane.normal.z, reflPlane.constant);
+    const pe = reflCamera.projectionMatrix.elements;
+    reflQ.x = (Math.sign(reflClip.x) + pe[8]) / pe[0];
+    reflQ.y = (Math.sign(reflClip.y) + pe[9]) / pe[5];
+    reflQ.z = -1.0;
+    reflQ.w = (1.0 + pe[10]) / pe[14];
+    reflClip.multiplyScalar(2.0 / reflClip.dot(reflQ));
+    pe[2] = reflClip.x;
+    pe[6] = reflClip.y;
+    pe[10] = reflClip.z + 1.0 - 0.003;
+    pe[14] = reflClip.w;
+    reflCamera.projectionMatrixInverse.copy(reflCamera.projectionMatrix).invert();
+  }
+
+  function clearReflection() {
+    if (reflectionCleared) return;
+    reflectionCleared = true;
+    renderer.setRenderTarget(reflectionRT);
+    const prev = new THREE.Color();
+    renderer.getClearColor(prev);
+    const prevA = renderer.getClearAlpha();
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+    renderer.setClearColor(prev, prevA);
+    renderer.setRenderTarget(null);
   }
 
   function renderReflection() {
+    if (!reflectionEnabled) {
+      clearReflection();
+      return;
+    }
+    reflectionCleared = false;
+    reflHidden.length = 0;
+    const ice = terrain.iceMesh;
+    if (ice && ice.visible) {
+      ice.visible = false;
+      reflHidden.push(ice);
+    }
+    for (let i = 0; i < hiddenInReflection.length; i++) {
+      const o = hiddenInReflection[i];
+      if (o && o.visible) {
+        o.visible = false;
+        reflHidden.push(o);
+      }
+    }
     renderer.setRenderTarget(reflectionRT);
-    renderer.render(reflectionScene, camera);
+    renderer.render(scene, reflCamera);
     renderer.setRenderTarget(null);
+    for (let i = 0; i < reflHidden.length; i++) reflHidden[i].visible = true;
   }
 
   let lastFps = 60;
@@ -744,11 +827,11 @@ function main() {
     elapsed += dt;
 
     updateCamera(elapsed);
-    updateHorizon();
     updateLights(elapsed);
     particles.update(elapsed);
 
-    const doReflection = reflectionEnabled && (!LOW_POWER || frameCount % 2 === 0);
+    updateReflectionCamera();
+    const doReflection = !LOW_POWER || frameCount % 2 === 0;
     if (doReflection) renderReflection();
 
     post.render(dt, elapsed);
@@ -846,6 +929,21 @@ function main() {
     skyBounds() {
       return { ...skyZone };
     },
+    profile() {
+      const out = [];
+      scene.traverse((o) => {
+        if (!o.isMesh && !o.isPoints) return;
+        const g = o.geometry;
+        const tris = g && g.index ? g.index.count / 3 : g && g.attributes.position ? g.attributes.position.count / 3 : 0;
+        const inst = g && g.instanceCount ? g.instanceCount : 1;
+        out.push({
+          name: o.name || o.type,
+          tris: Math.round(tris * inst),
+          verts: g && g.attributes.position ? g.attributes.position.count * inst : 0,
+        });
+      });
+      return out.sort((a, b) => b.tris - a.tris);
+    },
     autoScreen() {
       return sampleSkyScreen();
     },
@@ -857,6 +955,28 @@ function main() {
     },
     setReflection(on) {
       reflectionEnabled = !!on;
+      if (!reflectionEnabled) clearReflection();
+      else reflectionCleared = false;
+    },
+    frameStats() {
+      // Deterministic one-frame breakdown: mirror pass + main scene + post.
+      renderer.info.autoReset = false;
+      renderer.info.reset();
+      updateReflectionCamera();
+      renderReflection();
+      const reflCalls = renderer.info.render.calls;
+      const reflTris = renderer.info.render.triangles;
+      post.render(1 / 60, elapsed);
+      const out = {
+        mainCalls: renderer.info.render.calls - reflCalls,
+        mainTris: renderer.info.render.triangles - reflTris,
+        reflCalls,
+        reflTris,
+        programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        textures: renderer.info.memory.textures,
+      };
+      renderer.info.autoReset = true;
+      return out;
     },
     dispose,
     disposed: false,
@@ -866,6 +986,7 @@ function main() {
       updateCamera(elapsed);
       updateLights(elapsed);
       particles.update(elapsed);
+      updateReflectionCamera();
       autoTick();
       finaleTick();
     },
