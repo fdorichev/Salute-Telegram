@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Базовый визуальный QA-прогон «Салютницы» (M1).
+"""Визуальный QA-прогон «Салютницы» (M1 + M2).
 
 Playwright не входит в npm-зависимости проекта. Если он уже есть в окружении
 (например, в отдельном venv), скрипт можно запустить так:
@@ -9,6 +9,8 @@ Playwright не входит в npm-зависимости проекта. Ес�
 По умолчанию скрипт сам поднимает локальный HTTP-сервер на корень репозитория,
 обходит матрицу экранов и состояний (покой, три залпа, слово, финал), сохраняет
 скриншоты и metrics.json в .cache/visual_check/ и печатает сводку проверок.
+Для M2 дополнительно снимает галерею всех 12 типов залпов, слово «2027» на
+desktop/mobile, пик активных частиц в финале и метрики ночного неба.
 """
 
 import argparse
@@ -120,6 +122,100 @@ BOUNDS_JS = """
 }
 """
 
+# Sky metrics on the idle frame: isolated stars, moon disc, cloud variance,
+# green aurora tint in the right-hand part of the sky.
+SKY_STATS_JS = """
+async ({ dataUrl, roofY }) => {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const W = Math.min(640, img.width);
+  const H = Math.max(1, Math.round((W * img.height) / img.width));
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const skyH = Math.max(8, Math.min(H - 1, Math.round(roofY * H)));
+  const lum = (x, y) => {
+    const i = (y * W + x) * 4;
+    return 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+  };
+  let stars = 0, moonArea = 0, sum = 0, sumSq = 0, cnt = 0;
+  let aurora = 0, auroraCnt = 0;
+  for (let y = 1; y < skyH - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const l = lum(x, y);
+      sum += l; sumSq += l * l; cnt++;
+      const nb = (lum(x - 1, y) + lum(x + 1, y) + lum(x, y - 1) + lum(x, y + 1)) * 0.25;
+      if (l > 48 && l - nb > 14) stars++;
+      if (l > 150 && x < W * 0.62 && y < skyH * 0.85) moonArea++;
+      if (x > W * 0.18 && x < W * 0.82 && y > skyH * 0.12 && y < skyH * 0.85) {
+        const i = (y * W + x) * 4;
+        aurora += Math.max(0, d[i + 1] - (d[i] + d[i + 2]) * 0.5);
+        auroraCnt++;
+      }
+    }
+  }
+  const mean = sum / Math.max(1, cnt);
+  const rnd = (v, p = 2) => +v.toFixed(p);
+  return {
+    stars,
+    moonArea,
+    skyMean: rnd(mean, 1),
+    skyStd: rnd(Math.sqrt(Math.max(0, sumSq / Math.max(1, cnt) - mean * mean)), 2),
+    auroraTint: rnd(aurora / Math.max(1, auroraCnt), 2),
+  };
+}
+"""
+
+# Advance the finale in small steps and measure the peak number of live particles.
+FINALE_STEP_JS = """
+(count) => {
+  const s = window.__salute;
+  const tt = s.particles.t;
+  const cap = s.particles.capacity;
+  let peak = 0;
+  for (let k = 0; k < count; k++) {
+    __salute.advance(0.1);
+    const t = s.state().time;
+    let live = 0;
+    for (let i = 0; i < cap; i++) {
+      const life = tt[i * 3 + 1];
+      if (life <= 0) continue;
+      const t0 = tt[i * 3];
+      if (t >= t0 && t <= t0 + life) live++;
+    }
+    if (live > peak) peak = live;
+  }
+  return peak;
+}
+"""
+
+# Live particle count for the current simulation time.
+ACTIVE_JS = """
+() => {
+  const s = window.__salute;
+  const tt = s.particles.t;
+  const cap = s.particles.capacity;
+  const t = s.state().time;
+  let live = 0;
+  for (let i = 0; i < cap; i++) {
+    const life = tt[i * 3 + 1];
+    if (life <= 0) continue;
+    const t0 = tt[i * 3];
+    if (t >= t0 && t <= t0 + life) live++;
+  }
+  return live;
+}
+"""
+
+SHELL_ORDER = [
+    "peony", "chrysanthemum", "willow", "palm", "ring", "heart",
+    "star", "snowflake", "crossette", "crackle", "double", "spiral",
+]
+
 # Draw calls for one full frame (scene + reflection + post passes).
 RENDER_JS = """
 () => {
@@ -151,7 +247,7 @@ def serve_root():
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
 
 
-async def shot(page, out_dir, name):
+async def shot(page, out_dir, name, extra=None):
     # Wait for two rendered frames so the screenshot reflects the new state.
     await page.evaluate(
         "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
@@ -159,7 +255,10 @@ async def shot(page, out_dir, name):
     png = await page.screenshot()
     (out_dir / f"{name}.png").write_bytes(png)
     data_url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    return await page.evaluate(STATS_JS, data_url)
+    stats = await page.evaluate(STATS_JS, data_url)
+    if extra is not None:
+        stats.update(await page.evaluate(extra, data_url))
+    return stats
 
 
 async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
@@ -192,7 +291,17 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     render = await page.evaluate(RENDER_JS)
 
     shots = {}
+    roof_y = layout["bounds"]["roofY"]
     shots["idle"] = await shot(page, out_dir, f"{label}_01_idle")
+    sky_stats = await page.evaluate(
+        SKY_STATS_JS,
+        {
+            "dataUrl": "data:image/png;base64,"
+            + base64.b64encode((out_dir / f"{label}_01_idle.png").read_bytes()).decode("ascii"),
+            "roofY": roof_y,
+        },
+    )
+    shots["idle"]["sky"] = sky_stats
     await page.evaluate("__salute.ui.hideHint()")
 
     await page.evaluate(
@@ -209,14 +318,19 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     await page.evaluate("__salute.finale()")
     # Step in small increments so timed finale events fire in order.
     steps = [("finale_5s", 56), ("finale_10s", 50), ("finale_16s", 65), ("after_finale", 60)]
+    peak_active = 0
     for name, count in steps:
-        await page.evaluate(f"for (let i = 0; i < {count}; i++) __salute.advance(0.1);")
+        peak = await page.evaluate(FINALE_STEP_JS, count)
+        if peak > peak_active:
+            peak_active = peak
         if name != "after_finale":
             shots[name] = await shot(page, out_dir, f"{label}_{name}")
 
     final = await page.evaluate("__salute.state()")
     errors = [l for l in logs if l.startswith("PAGEERROR") or l.startswith("error:")]
     clip_limit = 5.0 if layout["lowPower"] else 3.0
+    particle_limit = 7000 if layout["lowPower"] else 12000
+    sky = sky_stats
     checks = {
         "console_errors": not errors,
         "auto_targets_clear": (
@@ -228,6 +342,11 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "word_clears_spire": layout["wordClearsSpire"],
         "bursts_not_washed_out": shots["bursts"]["clipPct"] < clip_limit,
         "finale_finished": final["finale"] is False,
+        "finale_peak_particles": peak_active <= particle_limit,
+        "sky_stars_visible": sky["stars"] >= 12,
+        "sky_moon_visible": sky["moonArea"] >= 8,
+        "sky_clouds_visible": sky["skyStd"] >= 4.0,
+        "sky_aurora_tint": sky["auroraTint"] >= 0.2,
     }
     await ctx.close()
     return {
@@ -237,6 +356,68 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "render": render,
         "shots": shots,
         "finale_cursor": final["cursor"],
+        "finale_peak_active": peak_active,
+        "errors": errors,
+        "checks": checks,
+        "ok": all(checks.values()),
+    }
+
+
+async def gallery_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
+    """All 12 shells at a fixed moment after the burst plus the «2027» word."""
+    kw = {"viewport": {"width": vw, "height": vh}, "device_scale_factor": dsf}
+    if mobile:
+        kw.update(user_agent=MOBILE_UA, is_mobile=True, has_touch=True)
+    ctx = await browser.new_context(**kw)
+    page = await ctx.new_page()
+    logs = []
+    page.on("console", lambda m: logs.append(f"{m.type}: {m.text}"))
+    page.on("pageerror", lambda e: logs.append(f"PAGEERROR {e}"))
+
+    await page.goto(url)
+    await page.wait_for_function(
+        "window.__salute && window.__salute.state().frames > 3", timeout=60000
+    )
+    await page.wait_for_function(
+        "() => { const el = document.getElementById('loader');"
+        " return !el || (el.classList.contains('is-done')"
+        " && getComputedStyle(el).visibility === 'hidden'); }",
+        timeout=30000,
+    )
+    await page.evaluate(
+        "__salute.quality.frozen = true; __salute.ui.btnAuto.click();"
+        "__salute.ui.hideHint(); __salute.advance(1.0);"
+    )
+
+    shells = {}
+    for idx, stype in enumerate(SHELL_ORDER):
+        await page.evaluate(
+            f"__salute.launchSky('{stype}', 0.0, 0.58, {idx % 5});"
+            "__salute.advance(2.6);"
+        )
+        live = await page.evaluate(ACTIVE_JS)
+        stats = await shot(page, out_dir, f"shell_{label}_{stype}")
+        shells[stype] = {
+            "active": live,
+            "meanLum": stats["meanLum"],
+            "clipPct": stats["clipPct"],
+            "bands": stats["bands"],
+        }
+        await page.evaluate("__salute.advance(4.6);")
+
+    await page.evaluate("__salute.word('2027'); __salute.advance(1.9);")
+    word_stats = await shot(page, out_dir, f"word2027_{label}")
+
+    errors = [l for l in logs if l.startswith("PAGEERROR") or l.startswith("error:")]
+    checks = {
+        "console_errors": not errors,
+        "all_shells_alive": all(v["active"] >= 30 for v in shells.values()),
+    }
+    await ctx.close()
+    return {
+        "label": label,
+        "shells": shells,
+        "word2027": word_stats,
         "errors": errors,
         "checks": checks,
         "ok": all(checks.values()),
@@ -321,6 +502,8 @@ async def main():
     parser.add_argument("--url", help="URL приложения; если не задан, поднимается локальный сервер")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="папка для скриншотов и metrics.json")
     parser.add_argument("--cases", help="через запятую: desktop,desktop_fhd,mobile,tablet,landscape")
+    parser.add_argument("--no-gallery", action="store_true", help="не снимать галерею 12 залпов и «2027»")
+    parser.add_argument("--gallery-only", action="store_true", help="только галерея 12 залпов и «2027»")
     args = parser.parse_args()
 
     out_dir = Path(args.out)
@@ -332,7 +515,7 @@ async def main():
         httpd, url = serve_root()
 
     selected = set(args.cases.split(",")) if args.cases else None
-    cases = [c for c in CASES if selected is None or c[0] in selected]
+    cases = [] if args.gallery_only else [c for c in CASES if selected is None or c[0] in selected]
 
     from playwright.async_api import async_playwright
 
@@ -349,15 +532,35 @@ async def main():
                 f"idle={c['idle']['meanLum']} bursts={c['bursts']['meanLum']} "
                 f"clip={c['bursts']['clipPct']}% chroma={c['bursts']['meanChroma']} "
                 f"calls={res['render']['calls']} tris={res['render']['triangles']} "
+                f"peak={res['finale_peak_active']} sky={c['idle']['sky']} "
                 f"checks={res['checks']}"
             )
-        results["interaction"] = await interaction_check(browser, url)
-        print("interaction ok=", results["interaction"]["ok"], results["interaction"]["checks"])
+        results["gallery"] = []
+        if args.gallery_only or not args.no_gallery:
+            for label, vw, vh, dsf, mobile in [
+                ("desktop", 1280, 800, 1, False),
+                ("mobile", 390, 844, 2, True),
+            ]:
+                g = await gallery_case(browser, url, out_dir, label, vw, vh, dsf, mobile)
+                results["gallery"].append(g)
+                w = g["word2027"]
+                print(
+                    f"gallery {label:8s} ok={g['ok']} word2027 idle/lum={w['meanLum']} "
+                    f"clip={w['clipPct']}% shells={ {k: v['active'] for k, v in g['shells'].items()} }"
+                )
+                print(f"gallery {label:8s} checks={g['checks']}")
+        if not args.gallery_only:
+            results["interaction"] = await interaction_check(browser, url)
+            print("interaction ok=", results["interaction"]["ok"], results["interaction"]["checks"])
         await browser.close()
 
     if httpd:
         httpd.shutdown()
-    ok = all(r["ok"] for r in results["cases"]) and results["interaction"]["ok"]
+    ok = (
+        all(r["ok"] for r in results["cases"])
+        and (results["interaction"] is None or results["interaction"]["ok"])
+        and all(g["ok"] for g in results["gallery"])
+    )
     results["ok"] = ok
     (out_dir / "metrics.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"

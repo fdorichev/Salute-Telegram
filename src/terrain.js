@@ -127,6 +127,37 @@ function makeSpruceGeometry(rand, scale) {
   return { green: g, white: w, trunk: trunkMerged };
 }
 
+// Low-poly hills and distant spruces behind the town, merged into one mesh.
+function makeBackdrop(rand) {
+  const geos = [];
+  const hills = LOW_POWER ? 5 : 8;
+  for (let i = 0; i < hills; i++) {
+    const r = 26 + rand() * 30;
+    const g = new THREE.SphereGeometry(r, LOW_POWER ? 6 : 8, LOW_POWER ? 3 : 4, 0, Math.PI * 2, 0, Math.PI / 2);
+    g.scale(1.7, 0.42 + rand() * 0.35, 0.7);
+    const x = -175 + (i / Math.max(1, hills - 1)) * 350 + (rand() - 0.5) * 22;
+    g.translate(x, -1.5, -130 - rand() * 14);
+    geos.push(g);
+  }
+  const trees = LOW_POWER ? 34 : 68;
+  for (let i = 0; i < trees; i++) {
+    const far = Math.abs(rand() - 0.5) * 2;
+    const x = (rand() - 0.5) * 370;
+    const z = -90 - rand() * 28;
+    const edge = Math.abs(x) > 105 ? 1 : 0;
+    const h = 7 + rand() * 8 + edge * 5;
+    const r = 2.1 + rand() * 1.9 + edge * 1.3;
+    const g = new THREE.ConeGeometry(r, h, 5, 1, false);
+    g.translate(x, h * 0.5 - 1.8 + far * 1.5, z);
+    geos.push(g);
+  }
+  const geo = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x0d1c2f }));
+  mesh.name = 'far-backdrop';
+  return mesh;
+}
+
 function sparkleMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -309,6 +340,12 @@ export function createTerrain() {
         col += vec3(0.55, 0.68, 1.0) * spec * 0.7;
         col += vec3(0.6, 0.75, 1.0) * sparkle * (0.15 + n3 * 0.4);
 
+        // Drifting snow haze near the far bank edge.
+        float edge = 1.0 - smoothstep(-21.0, -7.0, vWorld.z);
+        float drift = 0.6 * n1 + 0.4 * n2 + 0.08 * sin(uTime * 0.22 + p.x * 0.12);
+        float mist = edge * smoothstep(0.42, 0.78, drift);
+        col = mix(col, vec3(0.10, 0.15, 0.24), mist * 0.4);
+
         // Darken with distance to blend into the fog.
         float dist = length(cameraPosition - vWorld);
         col *= 1.0 - smoothstep(80.0, 260.0, dist) * 0.45;
@@ -359,6 +396,7 @@ export function createTerrain() {
   whiteMesh.name = 'spruce-snow';
   trunkMesh.name = 'spruce-trunks';
   group.add(greenMesh, whiteMesh, trunkMesh);
+  group.add(makeBackdrop(rand));
 
   // Ground sparkles.
   const sparkleCount = LOW_POWER ? 900 : 1800;
@@ -387,7 +425,7 @@ export function createTerrain() {
   sparkles.frustumCulled = false;
   group.add(sparkles);
 
-  // Snowfall.
+  // Snowfall in three depth layers: far pellets, mid flakes, near bokeh.
   const snowGeo = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry(1, 1);
   snowGeo.index = quad.index;
@@ -396,21 +434,42 @@ export function createTerrain() {
   const size = new Float32Array(SNOW_COUNT);
   const speed = new Float32Array(SNOW_COUNT);
   const phase = new Float32Array(SNOW_COUNT);
+  const layer = new Float32Array(SNOW_COUNT);
   for (let i = 0; i < SNOW_COUNT; i++) {
-    base[i * 3] = (rand() - 0.5) * 170;
-    base[i * 3 + 1] = rand() * 48;
-    base[i * 3 + 2] = -60 + rand() * 110;
-    size[i] = 0.055 + rand() * 0.11;
-    speed[i] = 0.7 + rand() * 1.4;
+    const pick = rand();
+    let z;
+    if (pick < 0.08) {
+      // Near bokeh: large, slow, soft.
+      layer[i] = 2;
+      z = 8 + rand() * 36;
+      base[i * 3] = (rand() - 0.5) * 104;
+      size[i] = 0.55 + rand() * 0.4;
+      speed[i] = 0.3 + rand() * 0.5;
+    } else if (pick < 0.35) {
+      layer[i] = 1;
+      z = -30 + rand() * 58;
+      base[i * 3] = (rand() - 0.5) * 140;
+      size[i] = 0.28 + rand() * 0.18;
+      speed[i] = 0.55 + rand() * 0.75;
+    } else {
+      layer[i] = 0;
+      z = -58 + rand() * 46;
+      base[i * 3] = (rand() - 0.5) * 170;
+      size[i] = 0.17 + rand() * 0.13;
+      speed[i] = 0.8 + rand() * 1.2;
+    }
+    base[i * 3 + 1] = rand() * 46;
+    base[i * 3 + 2] = z;
     phase[i] = rand() * 6.2831;
   }
   snowGeo.setAttribute('aBase', new THREE.InstancedBufferAttribute(base, 3));
   snowGeo.setAttribute('aSize', new THREE.InstancedBufferAttribute(size, 1));
   snowGeo.setAttribute('aSpeed', new THREE.InstancedBufferAttribute(speed, 1));
   snowGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
+  snowGeo.setAttribute('aLayer', new THREE.InstancedBufferAttribute(layer, 1));
   snowGeo.instanceCount = SNOW_COUNT;
 
-  const snowUniforms = { uTime: { value: 0 }, uRange: { value: 48 } };
+  const snowUniforms = { uTime: { value: 0 }, uRange: { value: 46 } };
   const snowfallMat = new THREE.ShaderMaterial({
     uniforms: snowUniforms,
     vertexShader: /* glsl */ `
@@ -418,33 +477,45 @@ export function createTerrain() {
       attribute float aSize;
       attribute float aSpeed;
       attribute float aPhase;
+      attribute float aLayer;
       uniform float uTime;
       uniform float uRange;
       varying float vAlpha;
+      varying float vSoft;
       varying vec2 vUv;
       void main() {
         vUv = uv;
+        float layerN = clamp(aLayer, 0.0, 2.0);
+        float soft = clamp(layerN * 0.5, 0.0, 1.0);
         float y = mod(aBase.y - uTime * aSpeed, uRange);
+        float gust = sin(uTime * 0.23 + aPhase * 0.35) * 1.1 + sin(uTime * 0.09 + 1.3) * 1.7;
+        float halfX = mix(85.0, 52.0, soft);
+        float x = mod(aBase.x + uTime * mix(0.24, 0.16, soft) + gust * mix(0.4, 0.65, soft) + halfX, halfX * 2.0) - halfX;
         vec3 p = vec3(
-          aBase.x + sin(uTime * 0.35 + aPhase) * 1.4 + uTime * 0.25,
+          x + sin(uTime * 0.35 + aPhase) * 1.2,
           y,
-          aBase.z + cos(uTime * 0.27 + aPhase * 1.7) * 0.8
+          aBase.z + cos(uTime * 0.27 + aPhase * 1.7) * mix(0.7, 1.3, soft)
         );
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         mv.xy += position.xy * aSize;
-        vAlpha = smoothstep(0.0, 4.0, y) * smoothstep(uRange, uRange - 7.0, y);
+        float vFade = smoothstep(0.0, 4.0, y) * (1.0 - smoothstep(uRange - 8.0, uRange, y));
+        vAlpha = vFade * mix(0.6, 0.34, soft) * mix(1.0, 0.72, soft);
+        vSoft = soft;
         gl_Position = projectionMatrix * mv;
       }
     `,
     fragmentShader: /* glsl */ `
       precision highp float;
       varying float vAlpha;
+      varying float vSoft;
       varying vec2 vUv;
       void main() {
-        float d = length(vUv - 0.5);
-        float a = smoothstep(0.5, 0.12, d) * 0.7 * vAlpha;
-        if (a < 0.01) discard;
-        gl_FragColor = vec4(vec3(0.82, 0.90, 1.0), a);
+        float d = length(vUv - 0.5) * 2.0;
+        float edge = max(0.0, 1.0 - d);
+        float a = pow(edge, mix(1.6, 2.8, vSoft)) * vAlpha;
+        if (a < 0.006) discard;
+        vec3 col = mix(vec3(0.84, 0.91, 1.0), vec3(0.78, 0.87, 1.0), vSoft);
+        gl_FragColor = vec4(col, a);
       }
     `,
     transparent: true,

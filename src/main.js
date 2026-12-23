@@ -15,6 +15,7 @@ import {
   launchShell,
   makeTextParticles,
   randomPalette,
+  paletteColors,
   finaleTimeline,
 } from './fireworks/shells.js';
 import { sampleText } from './fireworks/text.js';
@@ -23,7 +24,8 @@ import { AudioEngine } from './audio.js';
 import { UI } from './ui.js';
 import { initTelegram } from './telegram.js';
 
-const LIGHT_GAIN = 2600;
+const LIGHT_GAIN = 1900;
+const LIGHT_RADIUS = LOW_POWER ? 72 : 86;
 const AUTO_FIRST_DELAY = 1.35;
 // Camera keyframes: the tower spire sits in the upper third, the quay stays
 // above the HUD and the sky above the roofline is free for bursts and text.
@@ -73,8 +75,15 @@ function main() {
   }));
   let pointLights = [];
 
+  const lightPowers = new Float32Array(64);
+  const activeOrder = [];
+
   const pointer = { x: 0, y: 0 };
   const tmpVec = new THREE.Vector3();
+  const camRight = new THREE.Vector3(1, 0, 0);
+  const camUp = new THREE.Vector3(0, 1, 0);
+  const camForward = new THREE.Vector3(0, 0, -1);
+  const cameraBasis = { right: camRight, up: camUp, forward: camForward };
   const camBasePos = new THREE.Vector3(0, 10, 60);
   const camBaseTarget = new THREE.Vector3(0, 22, -30);
   const camPos = new THREE.Vector3().copy(camBasePos);
@@ -204,7 +213,7 @@ function main() {
 
   pointLights = [];
   for (let i = 0; i < LIGHT_COUNT; i++) {
-    const pl = new THREE.PointLight(0xffffff, 0, 150, 2);
+    const pl = new THREE.PointLight(0xffffff, 0, LIGHT_RADIUS, 2);
     pl.position.set(0, -999, 0);
     scene.add(pl);
     pointLights.push(pl);
@@ -422,6 +431,14 @@ function main() {
     if (lights.length > 64) lights.shift();
   }
 
+  function refreshCameraBasis() {
+    camera.updateMatrixWorld();
+    const e = camera.matrixWorld.elements;
+    camRight.set(e[0], e[1], e[2]).normalize();
+    camUp.set(e[4], e[5], e[6]).normalize();
+    camForward.set(-e[8], -e[9], -e[10]).normalize();
+  }
+
   function randomAutoTarget() {
     const [sx, sy] = sampleSkyScreen();
     return skyPointFromScreen(sx, sy, BURST_DIST, new THREE.Vector3());
@@ -434,14 +451,16 @@ function main() {
         ? SHELL_TYPES[(Math.random() * SHELL_TYPES.length) | 0].id
         : typeId;
 
-    const shot = launchShell(type, target, elapsed, palette);
+    refreshCameraBasis();
+    const shot = launchShell(type, target, elapsed, palette, cameraBasis);
     particles.spawn(shot.particles);
 
     const boomLife = type === 'willow' || type === 'palm' ? 3.4 : 2.5;
     addLight(shot.origin, shot.color, shot.burstTime, boomLife, 1.0);
+    const flight = Math.max(0.3, shot.burstTime - elapsed);
+    addLight(shot.start, new THREE.Color('#ffcf8a'), elapsed, Math.min(0.55, flight), 0.22);
 
     const pan = Math.max(-1, Math.min(1, target.x / 70));
-    const flight = Math.max(0.3, shot.burstTime - elapsed);
     audio.launch(pan, 0);
     audio.boom(pan, flight, type === 'willow' || type === 'double' ? 1.05 : 0.92, type);
 
@@ -449,14 +468,34 @@ function main() {
     return shot;
   }
 
+  // On narrow portrait screens a long single-line phrase would be too small to
+  // read, so split it into two balanced lines instead.
+  function wrapWordForScreen(text) {
+    if (/\n/.test(text) || camera.aspect >= 0.85 || text.replace(/\s/g, '').length <= 8) {
+      return text;
+    }
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      let best = null;
+      for (let k = 1; k < words.length; k++) {
+        const a = words.slice(0, k).join(' ');
+        const b = words.slice(k).join(' ');
+        const score = Math.max(a.length, b.length);
+        if (!best || score < best.score) best = { score, text: `${a}\n${b}` };
+      }
+      return best.text;
+    }
+    const mid = Math.ceil(text.length / 2);
+    return `${text.slice(0, mid)}\n${text.slice(mid)}`;
+  }
+
   function launchWord(rawText) {
     const text = (rawText || '').trim();
     if (!text) return false;
 
-    camera.updateMatrixWorld();
-    const e = camera.matrixWorld.elements;
-    const right = new THREE.Vector3(e[0], e[1], e[2]).normalize();
-    const up = new THREE.Vector3(e[4], e[5], e[6]).normalize();
+    refreshCameraBasis();
+    const right = camRight;
+    const up = camUp;
 
     const dist = camFrame.wordDist;
     const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
@@ -471,18 +510,23 @@ function main() {
       new THREE.Vector3()
     );
 
-    const sampled = sampleText(text, {
+    const sampled = sampleText(wrapWordForScreen(text), {
       maxWidth: Math.max(6, bandW * 0.94),
       maxHeight: Math.max(2.2, bandH * 0.88),
+      maxPoints: LOW_POWER ? 1000 : 1700,
     });
     if (!sampled.points.length) return false;
 
     const t0 = elapsed + 0.15;
-    const parts = makeTextParticles(sampled.points, center, t0, { right, up });
+    const parts = makeTextParticles(sampled.points, center, t0, {
+      right,
+      up,
+      forward: camForward,
+    });
     particles.spawn(parts);
 
     const flashColor = new THREE.Color('#ffe2b0');
-    addLight(center, flashColor, t0 + 0.15, 2.8, 0.85);
+    addLight(center, flashColor, t0 + 0.15, 2.8, 0.7);
 
     audio.ensure();
     audio.launch(0, 0);
@@ -616,30 +660,43 @@ function main() {
       if (t > lights[i].start + lights[i].life + 0.5) lights.splice(i, 1);
     }
 
-    const active = [];
+    activeOrder.length = 0;
     for (let i = 0; i < lights.length; i++) {
       const l = lights[i];
+      lightPowers[i] = 0;
       const age = t - l.start;
       if (age < 0) continue;
       const attack = Math.min(1, age / 0.07);
       const decay = Math.exp(-age * 1.55);
       const end = 1 - Math.max(0, Math.min(1, (age - l.life * 0.65) / (l.life * 0.35)));
       const p = l.peak * attack * decay * end;
-      if (p > 0.003) active.push({ l, p });
+      if (p > 0.003) {
+        lightPowers[i] = p;
+        activeOrder.push(i);
+      }
     }
-    active.sort((a, b) => b.p - a.p);
+    activeOrder.sort((a, b) => lightPowers[b] - lightPowers[a]);
+
+    // Soft-limit the summed power so several simultaneous bursts stay local
+    // instead of washing the city and snow white.
+    let totalPower = 0;
+    for (let i = 0; i < LIGHT_COUNT && i < activeOrder.length; i++) {
+      totalPower += lightPowers[activeOrder[i]];
+    }
+    const lightNorm = 1 / (1 + 0.55 * totalPower);
 
     for (let i = 0; i < LIGHT_COUNT; i++) {
       const slot = slotLights[i];
       const pl = pointLights[i];
-      const a = active[i];
-      if (a) {
-        slot.position.copy(a.l.position);
-        slot.color.copy(a.l.color);
-        slot.power = a.p;
-        pl.position.copy(a.l.position);
-        pl.color.copy(a.l.color);
-        pl.intensity = LIGHT_GAIN * a.p;
+      if (i < activeOrder.length) {
+        const l = lights[activeOrder[i]];
+        const p = lightPowers[activeOrder[i]] * lightNorm;
+        slot.position.copy(l.position);
+        slot.color.copy(l.color);
+        slot.power = p;
+        pl.position.copy(l.position);
+        pl.color.copy(l.color);
+        pl.intensity = LIGHT_GAIN * p;
       } else {
         slot.power = 0;
         pl.intensity = 0;
@@ -781,9 +838,10 @@ function main() {
       const target = new THREE.Vector3(x, y, z);
       return launchAt(target, type || 'auto', randomPalette());
     },
-    launchSky(type, u, v) {
+    launchSky(type, u, v, paletteIndex) {
       const target = skyPointFromUV(u, v, BURST_DIST, new THREE.Vector3());
-      return launchAt(target, type || 'auto', randomPalette());
+      const palette = paletteIndex !== undefined ? paletteColors(paletteIndex) : randomPalette();
+      return launchAt(target, type || 'auto', palette);
     },
     skyBounds() {
       return { ...skyZone };
@@ -825,6 +883,7 @@ function main() {
         scale: quality.scale,
         cursor: particles.cursor,
         capacity: particles.capacity,
+        spawned: particles.spawned,
         disposed,
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
