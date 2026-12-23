@@ -214,7 +214,7 @@ function makeWallTexture(rand) {
   return tex;
 }
 
-function makeClockTexture() {
+function makeClockTexture(nowFn) {
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -256,7 +256,7 @@ function makeClockTexture() {
     }
 
     /* Live hands from the real wall clock. */
-    const now = new Date();
+    const now = nowFn();
     const minutes = now.getMinutes() + now.getSeconds() / 60;
     const hours = (now.getHours() % 12) + minutes / 60;
     const hand = (angle, len, width, color) => {
@@ -837,7 +837,8 @@ export function createCity() {
   addGlow(towerX, towerTop + 16.2, towerZ, [2.4, 1.7, 0.6], 2.2);
 
   // Clock face, facing the river, with hands driven by the real wall clock.
-  const clockTex = makeClockTexture();
+  let clockOverride = null;
+  const clockTex = makeClockTexture(() => clockOverride || new Date());
   const clockMat = new THREE.MeshBasicMaterial({
     map: clockTex.texture,
     color: new THREE.Color(1.1, 0.98, 0.8),
@@ -973,6 +974,12 @@ export function createCity() {
       roofPeaks,
       towerX,
       towerZ,
+    },
+    setClock(date) {
+      // Deterministic test mode pins the wall clock to a fixed moment.
+      clockOverride = date || null;
+      clockTex.update();
+      lastClock = -999;
     },
     update(time) {
       glowMat.uniforms.uTime.value = time;

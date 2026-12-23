@@ -1,5 +1,6 @@
 // Rasterise user text to a point cloud that the GPU turns into sparks.
 import { LOW_POWER } from '../config.js';
+import { rand } from '../rng.js';
 
 const FONT_SIZE = 160;
 const FONT_FAMILY = '"Arial Black", "Inter Black", "Inter", "Helvetica Neue", "DejaVu Sans", Arial, sans-serif';
@@ -16,7 +17,7 @@ function sampleArray(arr, k, out, edge) {
   const take = Math.min(k, n);
   const step = n / take;
   for (let i = 0; i < take; i++) {
-    const idx = Math.min(n - 1, Math.floor((i + Math.random()) * step));
+    const idx = Math.min(n - 1, Math.floor((i + rand()) * step));
     const p = arr[idx];
     out.push({ x: p[0], y: p[1], edge });
   }
@@ -140,8 +141,8 @@ export function sampleText(rawText, opt = {}) {
   const jitter = 0.11;
 
   const points = chosen.map((p) => ({
-    x: (p.x - cx) * scale + (Math.random() - 0.5) * jitter,
-    y: -(p.y - cyPx) * scale + (Math.random() - 0.5) * jitter,
+    x: (p.x - cx) * scale + (rand() - 0.5) * jitter,
+    y: -(p.y - cyPx) * scale + (rand() - 0.5) * jitter,
     edge: p.edge,
   }));
 

@@ -13,6 +13,9 @@ Playwright не входит в npm-зависимости проекта. Ес�
 desktop/mobile, пик активных частиц в финале и метрики ночного неба.
 Для M3 добавлены проверки льда/отражения (сравнение кадров с отражением и без),
 отклика снега на свет залпов, бюджета геометрии/шейдеров/текстур и плотности слова.
+Для M4 добавлены проверки HUD (высота дока, цели 44 px, контраст, aria, idle),
+лоадера, модалок и счётчика слова, focus-visible, reduced-motion, no-WebGL,
+детерминизма setSeed/фиксации времени и стресс-прогона (5 мин авто + 3 финала).
 """
 
 import argparse
@@ -393,6 +396,186 @@ RENDER_JS = """
 """
 
 
+# M4: HUD layout, target sizes, contrast, aria and idle dissolve.
+HUD_JS = """
+() => {
+  const parseRGB = (s) => {
+    const m = /rgba?\\(([^)]+)\\)/.exec(s || '');
+    if (!m) return null;
+    const p = m[1].split(/[,\\s/]+/).filter(Boolean).map(Number);
+    if (p.length < 3 || p.some((v) => !isFinite(v))) return null;
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  };
+  const blend = (t, b) => ({
+    r: t.r * t.a + b.r * (1 - t.a),
+    g: t.g * t.a + b.g * (1 - t.a),
+    b: t.b * t.a + b.b * (1 - t.a),
+    a: 1,
+  });
+  const lum = (c) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  };
+  const ratio = (a, b) => {
+    const l1 = lum(a), l2 = lum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const base = { r: 5, g: 7, b: 15, a: 1 };
+  const backs = (el, depth = 0) => {
+    if (!el || depth > 9) return [base];
+    const cs = getComputedStyle(el);
+    const parent = backs(el.parentElement, depth + 1);
+    const bi = cs.backgroundImage;
+    if (bi && bi !== 'none') {
+      const cols = [...bi.matchAll(/rgba?\\([^)]+\\)/g)].map((m) => parseRGB(m[0])).filter(Boolean);
+      if (cols.length) {
+        const out = [];
+        for (const c of cols) for (const pb of parent) out.push(blend(c, pb));
+        return out;
+      }
+    }
+    const c = parseRGB(cs.backgroundColor);
+    if (c && c.a > 0) {
+      const out = [];
+      for (const pb of parent) out.push(blend(c, pb));
+      return out;
+    }
+    return parent;
+  };
+  const contrastOf = (el) => {
+    const fg = parseRGB(getComputedStyle(el).color);
+    if (!fg) return 21;
+    let worst = 21;
+    for (const bg of backs(el)) {
+      const c = fg.a >= 0.999 ? fg : blend(fg, bg);
+      worst = Math.min(worst, ratio(c, bg));
+    }
+    return worst;
+  };
+  const r = (el) => el.getBoundingClientRect();
+  const dock = document.querySelector('.dock');
+  const chips = [...document.querySelectorAll('.chip')];
+  const actions = [...document.querySelectorAll('.action')];
+  const hud = document.getElementById('hud');
+  const hint = document.getElementById('hint');
+  const shells = document.getElementById('shells');
+  const vw = innerWidth, vh = innerHeight;
+
+  const sels = ['.chip:not(.is-active)', '.chip.is-active', '.action.toggle', '.action.toggle.on',
+    '.action.accent', '.action:not(.toggle):not(.accent)', '#hint'];
+  let minContrast = 21, worstSel = null;
+  for (const sel of sels) {
+    const el = document.querySelector(sel);
+    if (!el || el.offsetParent === null) continue;
+    const c = contrastOf(el);
+    if (c < minContrast) { minContrast = c; worstSel = sel; }
+  }
+  const targetSizes = [...chips, ...actions].map((el) => {
+    const b = el.getBoundingClientRect();
+    return Math.min(b.width, b.height);
+  });
+  const chipAria = chips.every((c) => (c.getAttribute('aria-label') || '').length > 1 && (c.title || '').length > 1);
+  const active = chips.find((c) => c.classList.contains('is-active'));
+  const activeStyle = active ? getComputedStyle(active) : null;
+  const wasIdle = hud.classList.contains('is-idle');
+  const hb = document.getElementById('hud-bottom');
+  const prevTrans = hb.style.transition;
+  hb.style.transition = 'none';
+  hud.classList.add('is-idle');
+  const idleOpacity = parseFloat(getComputedStyle(hb).opacity);
+  if (!wasIdle) hud.classList.remove('is-idle');
+  hb.getBoundingClientRect();
+  hb.style.transition = prevTrans;
+  const hintVisible = !hint.classList.contains('is-hidden') && parseFloat(getComputedStyle(hint).opacity) > 0.5;
+  const rr = (el) => { const b = r(el); return { x: +b.x.toFixed(1), y: +b.y.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }; };
+  return {
+    vw, vh,
+    dock: rr(dock),
+    dockPct: +((r(dock).height / vh) * 100).toFixed(2),
+    dockBottomPct: +((r(dock).bottom / vh) * 100).toFixed(2),
+    chips: chips.length,
+    actions: actions.length,
+    minTarget: +Math.min(...targetSizes).toFixed(1),
+    overflowX: document.documentElement.scrollWidth - vw,
+    chipsScrollW: shells.scrollWidth,
+    chipsClientW: shells.clientWidth,
+    chipAria,
+    activeId: active ? active.dataset.id : null,
+    activeBg: activeStyle ? activeStyle.backgroundImage : null,
+    activeAria: active ? active.getAttribute('aria-selected') : null,
+    minContrast: +minContrast.toFixed(2),
+    worstSel,
+    idleOpacity: +idleOpacity.toFixed(2),
+    hintVisible,
+  };
+}
+"""
+
+# M4: alternative input media checks (reduced motion, loader animation).
+MOTION_JS = """
+() => {
+  const anim = (el, pseudo) => {
+    if (!el) return null;
+    const cs = getComputedStyle(el, pseudo || null);
+    return { name: cs.animationName, duration: cs.animationDuration, transition: cs.transitionDuration };
+  };
+  const loader = document.getElementById('loader');
+  const lcs = loader ? getComputedStyle(loader) : null;
+  return {
+    loaderLine: anim(document.querySelector('.loader-line')),
+    loaderSpark: anim(document.querySelector('.loader-spark')),
+    hintDot: anim(document.querySelector('.hint-dot')),
+    loaderTransition: lcs ? lcs.transitionDuration : null,
+    loaderVisible: loader ? (!loader.classList.contains('is-done') && lcs.visibility !== 'hidden') : false,
+    markPresent: !!document.querySelector('.loader-mark svg, svg.loader-mark'),
+    title: (document.querySelector('.loader-title') || {}).textContent || '',
+    sub: (document.querySelector('.loader-sub') || {}).textContent || '',
+  };
+}
+"""
+
+# M4: pixel diff between two screenshots (for deterministic runs).
+IMAGE_DIFF_JS = """
+async ({ aUrl, bUrl }) => {
+  const load = async (u) => {
+    const img = new Image();
+    img.src = u;
+    await img.decode();
+    const W = Math.min(480, img.width);
+    const H = Math.round((W * img.height) / img.width);
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, W, H);
+    return { W, H, d: ctx.getImageData(0, 0, W, H).data };
+  };
+  const a = await load(aUrl), b = await load(bUrl);
+  const W = a.W, H = a.H;
+  let changed = 0, diffSum = 0;
+  const n = W * H;
+  for (let i = 0; i < n * 4; i += 4) {
+    const d = Math.max(Math.abs(a.d[i] - b.d[i]), Math.abs(a.d[i + 1] - b.d[i + 1]), Math.abs(a.d[i + 2] - b.d[i + 2]));
+    diffSum += d;
+    if (d > 10) changed++;
+  }
+  return {
+    changedPct: +((100 * changed) / n).toFixed(3),
+    meanDiff: +(diffSum / n).toFixed(3),
+  };
+}
+"""
+
+NO_WEBGL_INIT = """
+(() => {
+  const orig = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+    if (typeof type === 'string' && type.toLowerCase().includes('webgl')) return null;
+    return orig.apply(this, [type, ...rest]);
+  };
+})();
+"""
+
+
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -446,8 +629,10 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "__salute.quality.frozen = true; __salute.ui.btnAuto.click(); __salute.advance(1.0);"
     )
     layout = await page.evaluate(BOUNDS_JS)
+    hud = await page.evaluate(HUD_JS)
     render = await page.evaluate(RENDER_JS)
     render["frame"] = await page.evaluate("__salute.frameStats()")
+    render["loadMs"] = await page.evaluate("() => Math.round(performance.now())")
     scene_budget = await page.evaluate(SCENE_BUDGET_JS)
 
     shots = {}
@@ -548,13 +733,24 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
         "roof_snow_budget": scene_budget["roofSnowVerts"] <= roof_limit,
         "world_tris_budget": scene_budget["trisWorld"] <= world_limit,
         "program_texture_budget": frame["programs"] <= 25 and frame["textures"] <= 24,
-        "draw_calls_budget": avg_calls <= 40.0,
+        "draw_calls_budget": avg_calls <= (24.0 if layout["lowPower"] else 40.0),
+        "hud_layout": (
+            hud["overflowX"] <= 1
+            and hud["chips"] == 13
+            and hud["actions"] == 5
+            and hud["minTarget"] >= 43.5
+            and hud["chipAria"]
+        ),
+        "hud_height": hud["dockPct"] <= (32.0 if vh < 500 else 20.5),
+        "hud_contrast": hud["minContrast"] >= 4.5,
+        "hud_idle_dissolve": hud["idleOpacity"] <= 0.2,
     }
     await ctx.close()
     return {
         "label": label,
         "viewport": [vw, vh],
         "layout": layout,
+        "hud": hud,
         "render": render,
         "m3": {
             "ice": ice_diff,
@@ -705,6 +901,527 @@ async def interaction_check(browser, url):
     }
 
 
+CONTRAST_JS = """
+(selectors) => {
+  const parseRGB = (s) => {
+    const m = /rgba?\\(([^)]+)\\)/.exec(s || '');
+    if (!m) return null;
+    const p = m[1].split(/[,\\s/]+/).filter(Boolean).map(Number);
+    if (p.length < 3 || p.some((v) => !isFinite(v))) return null;
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  };
+  const blend = (t, b) => ({
+    r: t.r * t.a + b.r * (1 - t.a),
+    g: t.g * t.a + b.g * (1 - t.a),
+    b: t.b * t.a + b.b * (1 - t.a),
+    a: 1,
+  });
+  const lum = (c) => {
+    const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  };
+  const ratio = (a, b) => {
+    const l1 = lum(a), l2 = lum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const base = { r: 5, g: 7, b: 15, a: 1 };
+  const backs = (el, depth = 0) => {
+    if (!el || depth > 9) return [base];
+    const cs = getComputedStyle(el);
+    const parent = backs(el.parentElement, depth + 1);
+    const bi = cs.backgroundImage;
+    if (bi && bi !== 'none') {
+      const cols = [...bi.matchAll(/rgba?\\([^)]+\\)/g)].map((m) => parseRGB(m[0])).filter(Boolean);
+      if (cols.length) {
+        const out = [];
+        for (const c of cols) for (const pb of parent) out.push(blend(c, pb));
+        return out;
+      }
+    }
+    const c = parseRGB(cs.backgroundColor);
+    if (c && c.a > 0) {
+      const out = [];
+      for (const pb of parent) out.push(blend(c, pb));
+      return out;
+    }
+    return parent;
+  };
+  let min = 21, worst = null;
+  const all = [];
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (!el || el.offsetParent === null) continue;
+    const fg = parseRGB(getComputedStyle(el).color);
+    if (!fg) continue;
+    let worstEl = 21;
+    for (const bg of backs(el)) {
+      const c = fg.a >= 0.999 ? fg : blend(fg, bg);
+      worstEl = Math.min(worstEl, ratio(c, bg));
+    }
+    all.push([sel, +worstEl.toFixed(2)]);
+    if (worstEl < min) { min = worstEl; worst = sel; }
+  }
+  return { min: +min.toFixed(2), worst, items: all };
+}
+"""
+
+
+async def wait_ready(page):
+    await page.wait_for_function(
+        "window.__salute && window.__salute.state().frames > 3", timeout=60000
+    )
+    await page.wait_for_function(
+        "() => { const el = document.getElementById('loader');"
+        " return !el || (el.classList.contains('is-done')"
+        " && getComputedStyle(el).visibility === 'hidden'); }",
+        timeout=30000,
+    )
+
+
+async def m4_ui_check(browser, url, out_dir):
+    """Stage 8: loader, dock, chips, modals, focus, contrast, reduced-motion, no-WebGL."""
+    kw = {
+        "viewport": {"width": 390, "height": 844},
+        "device_scale_factor": 1,
+        "user_agent": MOBILE_UA,
+        "is_mobile": True,
+        "has_touch": True,
+    }
+    ctx = await browser.new_context(**kw)
+    page = await ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+
+    # Delay the bundle briefly so the loader can be inspected and captured.
+    async def slow_bundle(route):
+        await asyncio.sleep(0.9)
+        await route.continue_()
+
+    await page.route("**/app.js*", slow_bundle)
+    await page.goto(url, wait_until="commit")
+    await page.wait_for_selector(".loader-mark", state="visible", timeout=15000)
+    loader_anim = await page.evaluate(MOTION_JS)
+    await page.screenshot(path=str(out_dir / "m4_loader.png"))
+    await wait_ready(page)
+    await page.evaluate(
+        "__salute.quality.frozen = true;"
+        " if (__salute.ui.btnAuto.classList.contains('on')) __salute.ui.btnAuto.click();"
+        "__salute.advance(0.5);"
+    )
+
+    hud = await page.evaluate(HUD_JS)
+    hint_before = hud["hintVisible"]
+
+    # Visible focus ring on keyboard navigation.
+    await page.evaluate("document.activeElement && document.activeElement.blur();")
+    await page.keyboard.press("Tab")
+    focus = await page.evaluate(
+        "() => { const el = document.activeElement; const cs = el ? getComputedStyle(el) : null;"
+        " return { tag: el ? el.tagName : null, id: el ? el.id : null,"
+        " visible: !!(el && el.matches(':focus-visible')),"
+        " outline: cs ? cs.outlineStyle : null, width: cs ? parseFloat(cs.outlineWidth) : 0 }; }"
+    )
+
+    # All 12 shells reachable in the strip, one tap each, none launches a shell.
+    cursor0 = (await page.evaluate("__salute.state()"))["cursor"]
+    reach = {}
+    for stype in SHELL_ORDER:
+        await page.click(f".chip[data-id='{stype}']")
+        reach[stype] = await page.evaluate(
+            """(id) => {
+              const s = window.__salute;
+              const c = document.querySelector(`.chip[data-id='${id}']`);
+              const sh = document.getElementById('shells');
+              const cb = c.getBoundingClientRect(), sb = sh.getBoundingClientRect();
+              return {
+                selected: s.state().selected === id,
+                active: c.classList.contains('is-active'),
+                aria: c.getAttribute('aria-selected') === 'true',
+                tinted: getComputedStyle(c).backgroundImage !== 'none',
+                inView: cb.left >= sb.left - 1 && cb.right <= sb.right + 1,
+                label: (c.getAttribute('aria-label') || '').length > 1 && (c.title || '').length > 1,
+              };
+            }""",
+            stype,
+        )
+    cursor_after_chips = (await page.evaluate("__salute.state()"))["cursor"]
+
+    # Launching hides the hint once, and never brings it back.
+    await page.mouse.click(195, 220)
+    await page.wait_for_timeout(120)
+    after_launch = await page.evaluate(
+        "() => ({ cursor: __salute.state().cursor, hidden: document.getElementById('hint').classList.contains('is-hidden'),"
+        " opacity: parseFloat(getComputedStyle(document.getElementById('hint')).opacity) })"
+    )
+    await page.evaluate("__salute.ui.hideHint()")
+
+    # Word modal: counter, validation, submission and focus restore.
+    await page.click("#btn-word")
+    await page.wait_for_timeout(600)
+    word_focus = await page.evaluate("document.activeElement && document.activeElement.id")
+    word_contrast = await page.evaluate(
+        CONTRAST_JS, [".sheet-sub", ".word-hint", ".word-count", "#word-input", ".sheet h2"]
+    )
+    modal_targets = await page.evaluate(
+        "() => { const r = (s) => { const el = document.querySelector(s); return Math.min(el.offsetWidth, el.offsetHeight); };"
+        " return { close: r('.sheet-close'), primary: r('.primary'), maxLength: document.getElementById('word-input').maxLength }; }"
+    )
+    count0 = await page.text_content("#word-count")
+    await page.click("#word-form button[type=submit]")
+    await page.wait_for_timeout(80)
+    err_empty = await page.evaluate(
+        "() => ({ text: document.getElementById('word-hint').textContent,"
+        " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
+        " cls: document.getElementById('word-form').classList.contains('is-error') })"
+    )
+    await page.fill("#word-input", "С НОВЫМ ГОДОМ!")
+    count_bad = await page.text_content("#word-count")
+    await page.click("#word-form button[type=submit]")
+    await page.wait_for_timeout(80)
+    err_bad = await page.evaluate(
+        "() => ({ text: document.getElementById('word-hint').textContent,"
+        " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
+        " cls: document.getElementById('word-form').classList.contains('is-error') })"
+    )
+    await page.fill("#word-input", "2027")
+    count_ok = await page.text_content("#word-count")
+    cleared = await page.evaluate(
+        "() => ({ cls: document.getElementById('word-form').classList.contains('is-error'),"
+        " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
+        " text: document.getElementById('word-hint').textContent.trim() })"
+    )
+    await page.screenshot(path=str(out_dir / "m4_word_modal.png"))
+    before_word = (await page.evaluate("__salute.state()"))["cursor"]
+    await page.click("#word-form button[type=submit]")
+    await page.wait_for_timeout(80)
+    word_closed = await page.evaluate(
+        "() => ({ hidden: document.getElementById('modal-word').hidden,"
+        " focus: document.activeElement && document.activeElement.id,"
+        " cursor: __salute.state().cursor })"
+    )
+
+    # Help modal: aria, contrast, targets, Escape + focus restore.
+    await page.click("#btn-help")
+    await page.wait_for_timeout(150)
+    help_open = await page.evaluate(
+        "() => ({ hidden: document.getElementById('modal-help').hidden,"
+        " modal: document.querySelector('#modal-help .sheet').getAttribute('aria-modal'),"
+        " label: document.querySelector('#modal-help .sheet').getAttribute('aria-labelledby') })"
+    )
+    help_contrast = await page.evaluate(
+        CONTRAST_JS, [".sheet-sub", ".help-list li", ".help-list b", ".sheet h2"]
+    )
+    await page.screenshot(path=str(out_dir / "m4_help_modal.png"))
+    await page.keyboard.press("Escape")
+    help_closed = await page.evaluate(
+        "() => ({ hidden: document.getElementById('modal-help').hidden,"
+        " focus: document.activeElement && document.activeElement.id })"
+    )
+    await ctx.close()
+
+    # Small phone 320x568: no overflow, all 12 shells still reachable.
+    s_ctx = await browser.new_context(
+        viewport={"width": 320, "height": 568},
+        device_scale_factor=1,
+        user_agent=MOBILE_UA,
+        is_mobile=True,
+        has_touch=True,
+    )
+    s_page = await s_ctx.new_page()
+    s_errors = []
+    s_page.on("pageerror", lambda e: s_errors.append(str(e)))
+    await s_page.goto(url)
+    await wait_ready(s_page)
+    await s_page.evaluate(
+        "__salute.quality.frozen = true;"
+        " if (__salute.ui.btnAuto.classList.contains('on')) __salute.ui.btnAuto.click();"
+        "__salute.advance(0.4);"
+    )
+    small_hud = await s_page.evaluate(HUD_JS)
+    small_reach = {}
+    for stype in SHELL_ORDER:
+        await s_page.click(f".chip[data-id='{stype}']")
+        small_reach[stype] = await s_page.evaluate(
+            """(id) => {
+              const c = document.querySelector(`.chip[data-id='${id}']`);
+              const sh = document.getElementById('shells');
+              const cb = c.getBoundingClientRect(), sb = sh.getBoundingClientRect();
+              return __salute.state().selected === id && c.classList.contains('is-active')
+                && cb.left >= sb.left - 1 && cb.right <= sb.right + 1;
+            }""",
+            stype,
+        )
+    await s_page.screenshot(path=str(out_dir / "m4_small_320.png"))
+    await s_ctx.close()
+
+    # Reduced motion: loader/hint animations off, app still renders.
+    rm_ctx = await browser.new_context(reduced_motion="reduce", **kw)
+    rm_page = await rm_ctx.new_page()
+    rm_errors = []
+    rm_page.on("pageerror", lambda e: rm_errors.append(str(e)))
+    await rm_page.goto(url)
+    await wait_ready(rm_page)
+    rm_anim = await rm_page.evaluate(MOTION_JS)
+    rm_state = await rm_page.evaluate(
+        "() => { const s = __salute.state(); return { lowPower: s.lowPower, auto: s.auto, frames: s.frames }; }"
+    )
+    await rm_page.evaluate(
+        "__salute.quality.frozen = true; __salute.advance(0.4);"
+        "__salute.launchSky('star', 0.0, 0.6, 3); __salute.advance(2.0);"
+    )
+    await shot(rm_page, out_dir, "m4_reduced_motion")
+    await rm_ctx.close()
+
+    # No-WebGL fallback.
+    nw_ctx = await browser.new_context(
+        viewport={"width": 390, "height": 844}, device_scale_factor=1
+    )
+    await nw_ctx.add_init_script(NO_WEBGL_INIT)
+    nw_page = await nw_ctx.new_page()
+    nw_page_errors = []
+    nw_console = []
+    nw_page.on("pageerror", lambda e: nw_page_errors.append(str(e)))
+    nw_page.on("console", lambda m: nw_console.append(f"{m.type}: {m.text}"))
+    await nw_page.goto(url)
+    await nw_page.wait_for_selector("#nowebgl:not([hidden])", timeout=15000)
+    nw = await nw_page.evaluate(
+        "() => ({ nowebgl: !document.getElementById('nowebgl').hidden,"
+        " text: document.getElementById('nowebgl').textContent,"
+        " hud: getComputedStyle(document.getElementById('hud')).display,"
+        " loaderDone: document.getElementById('loader').classList.contains('is-done') })"
+    )
+    await nw_page.screenshot(path=str(out_dir / "m4_nowebgl.png"))
+    await nw_ctx.close()
+
+    anim_names = [
+        loader_anim["loaderLine"]["name"],
+        loader_anim["loaderSpark"]["name"],
+        loader_anim["hintDot"]["name"],
+    ]
+    rm_names = [
+        rm_anim["loaderLine"]["name"],
+        rm_anim["loaderSpark"]["name"],
+        rm_anim["hintDot"]["name"],
+    ]
+    rm_trans = [x.strip() for x in (rm_anim["loaderTransition"] or "").split(",")]
+    nw_expected = [
+        l for l in nw_console
+        if l.startswith("error:") and "Error creating WebGL context" not in l
+    ]
+    word_ok = (
+        word_focus == "word-input"
+        and count0.strip() == "0/16"
+        and count_bad.strip() == "14/16"
+        and count_ok.strip() == "4/16"
+        and err_empty["cls"] and err_empty["invalid"] == "true" and len(err_empty["text"].strip()) > 3
+        and err_bad["cls"] and err_bad["invalid"] == "true" and "буквы" in err_bad["text"].lower()
+        and not cleared["cls"] and cleared["invalid"] == "false"
+        and word_closed["hidden"] and word_closed["focus"] == "btn-word"
+        and word_closed["cursor"] > before_word
+    )
+    checks = {
+        "no_page_errors": not errors,
+        "loader_mark_and_anim": (
+            loader_anim["markPresent"] and "САЛЮТ" in loader_anim["title"]
+            and all(n and n != "none" for n in anim_names)
+        ),
+        "hud_layout": (
+            hud["overflowX"] <= 1 and hud["chips"] == 13 and hud["actions"] == 5
+            and hud["minTarget"] >= 43.5 and hud["chipAria"]
+        ),
+        "hud_height": hud["dockPct"] <= 20.5,
+        "hud_contrast": hud["minContrast"] >= 4.5,
+        "hud_tinted_active": bool(hud["activeBg"]) and hud["activeBg"] != "none" and hud["activeAria"] == "true",
+        "hud_idle_dissolve": hud["idleOpacity"] <= 0.2,
+        "focus_visible": (
+            bool(focus["visible"]) and focus["outline"] != "none" and focus["width"] >= 2
+        ),
+        "all_12_shells": (
+            len(reach) == 12
+            and all(v["selected"] and v["active"] and v["aria"] and v["tinted"] and v["inView"] and v["label"] for v in reach.values())
+            and cursor_after_chips == cursor0
+        ),
+        "small_320_layout": (
+            not s_errors and small_hud["overflowX"] <= 1 and small_hud["dockPct"] <= 20.5
+            and small_hud["minTarget"] >= 43.5 and small_hud["chips"] == 13
+            and len(small_reach) == 12 and all(small_reach.values())
+        ),
+        "hint_once": hint_before and after_launch["hidden"] and after_launch["cursor"] > cursor0,
+        "word_modal": word_ok and modal_targets["close"] >= 43.5 and modal_targets["primary"] >= 43.5 and modal_targets["maxLength"] == 16,
+        "word_modal_contrast": word_contrast["min"] >= 4.5,
+        "help_modal": (
+            not help_open["hidden"] and help_open["modal"] == "true"
+            and bool(help_open["label"]) and help_closed["hidden"] and help_closed["focus"] == "btn-help"
+            and help_contrast["min"] >= 4.5
+        ),
+        "reduced_motion": (
+            not rm_errors and all(n == "none" for n in rm_names)
+            and all(d.strip() in ("0s", "") for d in rm_trans)
+            and rm_state["lowPower"] and rm_state["auto"] is False
+            and rm_anim["markPresent"]
+        ),
+        "no_webgl_fallback": (
+            nw["nowebgl"] and "WebGL" in nw["text"] and nw["hud"] == "none"
+            and nw["loaderDone"] and not nw_page_errors and not nw_expected
+        ),
+    }
+    return {
+        "loader": loader_anim,
+        "hud": hud,
+        "focus": focus,
+        "chipsReach": reach,
+        "word": {
+            "count0": count0, "countBad": count_bad, "countOk": count_ok,
+            "errEmpty": err_empty, "errBad": err_bad, "cleared": cleared,
+            "closed": word_closed, "contrast": word_contrast, "targets": modal_targets,
+        },
+        "help": {"open": help_open, "closed": help_closed, "contrast": help_contrast},
+        "small320": {"hud": small_hud, "reach": small_reach, "errors": s_errors},
+        "reducedMotion": {"anim": rm_anim, "state": rm_state, "errors": rm_errors},
+        "noWebgl": {"state": nw, "pageErrors": nw_page_errors, "console": nw_console},
+        "errors": errors,
+        "checks": checks,
+        "ok": all(checks.values()),
+    }
+
+
+async def determinism_check(browser, url, out_dir):
+    """Stage 9: setSeed + fixed time/camera give repeatable screenshots."""
+    async def run(seed, name):
+        ctx = await browser.new_context(
+            viewport={"width": 390, "height": 844},
+            device_scale_factor=1,
+            user_agent=MOBILE_UA,
+            is_mobile=True,
+            has_touch=True,
+        )
+        page = await ctx.new_page()
+        errs = []
+        page.on("pageerror", lambda e: errs.append(str(e)))
+        await page.goto(url)
+        await wait_ready(page)
+        await page.evaluate(
+            f"""() => {{
+              const s = window.__salute;
+              s.quality.scale = 1;
+              s.quality.frozen = true;
+              s.setSeed({seed});
+              s.setTime(0);
+              s.ui.btnAuto.click();
+              s.ui.hideHint();
+              s.ui.setSelected('heart');
+              s.launchSky('peony', -0.45, 0.5, 0);
+              s.launchSky('heart', 0.35, 0.55, 2);
+              s.advance(2.3);
+            }}"""
+        )
+        t_before = (await page.evaluate("__salute.state()"))["time"]
+        await page.wait_for_timeout(300)
+        st = await page.evaluate("__salute.state()")
+        await shot(page, out_dir, name)
+        await ctx.close()
+        png = (out_dir / f"{name}.png").read_bytes()
+        return {
+            "png": png,
+            "url": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+            "time": st["time"],
+            "timeFrozen": st["time"] == t_before and st.get("deterministic") is True,
+            "errors": errs,
+        }
+
+    a = await run(1234, "m4_determinism_a")
+    b = await run(1234, "m4_determinism_b")
+    c = await run(9999, "m4_determinism_c")
+    # Pixel diff is done in a throwaway page (canvas decoding needs a browser).
+    ctx = await browser.new_context(viewport={"width": 390, "height": 844})
+    page = await ctx.new_page()
+    await page.goto(url)
+    await wait_ready(page)
+    same = await page.evaluate(IMAGE_DIFF_JS, {"aUrl": a["url"], "bUrl": b["url"]})
+    diff = await page.evaluate(IMAGE_DIFF_JS, {"aUrl": a["url"], "bUrl": c["url"]})
+    await ctx.close()
+
+    checks = {
+        "determinism_errors": not (a["errors"] or b["errors"] or c["errors"]),
+        "determinism_time_frozen": a["timeFrozen"] and b["timeFrozen"],
+        "determinism_same_seed": same["changedPct"] <= 0.2 and same["meanDiff"] <= 0.5,
+        "determinism_diff_seed": diff["changedPct"] >= 2.0 or diff["meanDiff"] >= 0.5,
+    }
+    return {
+        "timeA": a["time"], "timeFrozen": a["timeFrozen"],
+        "sameSeed": same, "diffSeed": diff,
+        "errors": a["errors"] + b["errors"] + c["errors"],
+        "checks": checks,
+        "ok": all(checks.values()),
+    }
+
+
+STRESS_JS = """
+() => {
+  const s = window.__salute;
+  s.quality.frozen = true;
+  const mem = () => ({
+    geometries: s.renderer.info.memory.geometries,
+    textures: s.renderer.info.memory.textures,
+    programs: s.renderer.info.programs ? s.renderer.info.programs.length : 0,
+    cursor: s.particles.cursor,
+  });
+  const before = mem();
+  // 5 minutes of auto show (auto is on by default in the test context).
+  if (!s.ui.btnAuto.classList.contains('on')) s.ui.btnAuto.click();
+  for (let i = 0; i < 150; i++) s.advance(2);
+  const autoOn = s.ui.btnAuto.classList.contains('on');
+  if (autoOn) s.ui.btnAuto.click();
+  const mid = mem();
+  const finaleEnd = [];
+  for (let k = 0; k < 3; k++) {
+    s.finale();
+    for (let i = 0; i < 48; i++) s.advance(0.5);
+    finaleEnd.push(s.state().finale);
+  }
+  const after = mem();
+  return {
+    before, mid, after, finaleEnd,
+    auto: s.state().auto,
+    disposed: s.disposed,
+    capacity: s.particles.capacity,
+    frames: s.state().frames,
+  };
+}
+"""
+
+
+async def stress_check(browser, url, out_dir):
+    """Stage 9: 5 min of auto show + 3 finales without leaks or errors."""
+    ctx = await browser.new_context(
+        viewport={"width": 390, "height": 844},
+        device_scale_factor=1,
+        user_agent=MOBILE_UA,
+        is_mobile=True,
+        has_touch=True,
+    )
+    page = await ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+    await page.goto(url)
+    await wait_ready(page)
+    res = await page.evaluate(STRESS_JS)
+    await shot(page, out_dir, "m4_after_stress")
+    await ctx.close()
+    before, after = res["before"], res["after"]
+    checks = {
+        "stress_no_errors": not errors,
+        "stress_finales_finished": all(x is False for x in res["finaleEnd"]),
+        "stress_textures_stable": after["textures"] <= before["textures"] + 1,
+        "stress_geometries_stable": after["geometries"] <= before["geometries"] + 1,
+        "stress_programs_stable": after["programs"] <= before["programs"] + 1,
+        "stress_alive": res["disposed"] is False and res["after"]["cursor"] >= 0,
+    }
+    return {"metrics": res, "errors": errors, "checks": checks, "ok": all(checks.values())}
+
+
 async def main():
     parser = argparse.ArgumentParser(description="Визуальный QA-прогон «Салютницы»")
     parser.add_argument("--url", help="URL приложения; если не задан, поднимается локальный сервер")
@@ -727,7 +1444,7 @@ async def main():
 
     from playwright.async_api import async_playwright
 
-    results = {"url": url, "cases": [], "interaction": None}
+    results = {"url": url, "cases": [], "interaction": None, "gallery": []}
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, args=CHROMIUM_ARGS)
         for label, vw, vh, dsf, mobile in cases:
@@ -760,6 +1477,13 @@ async def main():
         if not args.gallery_only:
             results["interaction"] = await interaction_check(browser, url)
             print("interaction ok=", results["interaction"]["ok"], results["interaction"]["checks"])
+            results["m4_ui"] = await m4_ui_check(browser, url, out_dir)
+            print("m4_ui ok=", results["m4_ui"]["ok"], results["m4_ui"]["checks"])
+            results["determinism"] = await determinism_check(browser, url, out_dir)
+            print("determinism ok=", results["determinism"]["ok"], results["determinism"]["checks"],
+                  results["determinism"]["sameSeed"], results["determinism"]["diffSeed"])
+            results["stress"] = await stress_check(browser, url, out_dir)
+            print("stress ok=", results["stress"]["ok"], results["stress"]["checks"])
         await browser.close()
 
     if httpd:
@@ -768,6 +1492,10 @@ async def main():
         all(r["ok"] for r in results["cases"])
         and (results["interaction"] is None or results["interaction"]["ok"])
         and all(g["ok"] for g in results["gallery"])
+        and all(
+            results.get(k) is None or results[k]["ok"]
+            for k in ("m4_ui", "determinism", "stress")
+        )
     )
     results["ok"] = ok
     (out_dir / "metrics.json").write_text(
