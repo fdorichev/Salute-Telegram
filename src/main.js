@@ -5,6 +5,7 @@ import {
   PARTICLE_CAPACITY,
   REDUCED_MOTION,
 } from './config.js';
+import { rand, setSeed as setRngSeed } from './rng.js';
 import { Quality } from './quality.js';
 import { createSky } from './sky.js';
 import { createCity } from './city.js';
@@ -372,19 +373,19 @@ function main() {
     const pocketH = Math.max(0.03, skyZone.bottom - pocketTop - 0.03);
     let sx;
     let sy;
-    if (Math.random() < 0.5 || pocketH < 0.04) {
-      sx = skyZone.left + Math.random() * spanX;
-      sy = skyZone.top + 0.025 + Math.random() * aboveH;
+    if (rand() < 0.5 || pocketH < 0.04) {
+      sx = skyZone.left + rand() * spanX;
+      sy = skyZone.top + 0.025 + rand() * aboveH;
     } else {
       const gapL = skyZone.towerL - 0.02;
       const gapR = skyZone.towerR + 0.02;
       const leftW = Math.max(0.06, gapL - skyZone.left);
       const rightW = Math.max(0.06, skyZone.right - gapR);
-      sy = pocketTop + Math.random() * pocketH;
-      if (Math.random() < leftW / (leftW + rightW)) {
-        sx = skyZone.left + Math.random() * leftW;
+      sy = pocketTop + rand() * pocketH;
+      if (rand() < leftW / (leftW + rightW)) {
+        sx = skyZone.left + rand() * leftW;
       } else {
-        sx = gapR + Math.random() * rightW;
+        sx = gapR + rand() * rightW;
       }
     }
     return [sx, sy];
@@ -463,7 +464,7 @@ function main() {
     if (!particles) return;
     const type =
       !typeId || typeId === 'auto'
-        ? SHELL_TYPES[(Math.random() * SHELL_TYPES.length) | 0].id
+        ? SHELL_TYPES[(rand() * SHELL_TYPES.length) | 0].id
         : typeId;
 
     refreshCameraBasis();
@@ -563,7 +564,7 @@ function main() {
       return;
     }
     launchAt(randomAutoTarget(), 'auto', randomPalette());
-    autoNext = elapsed + 2.5 + Math.random() * 2.3;
+    autoNext = elapsed + 2.5 + rand() * 2.3;
   }
 
   function startFinale() {
@@ -660,7 +661,7 @@ function main() {
     camPos.copy(camBasePos);
     camTarget.copy(camBaseTarget);
 
-    if (!REDUCED_MOTION) {
+    if (!REDUCED_MOTION && !deterministic) {
       camPos.x += Math.sin(t * 0.065) * 0.85 + pointer.x * 0.8;
       camPos.y += Math.sin(t * 0.11) * 0.22 - pointer.y * 0.45;
       camPos.z += Math.cos(t * 0.05) * 0.5;
@@ -808,6 +809,14 @@ function main() {
   }
 
   let lastFps = 60;
+  // Preallocated frame-time ring for p50/p95 profiling on real devices.
+  const frameTimes = new Float32Array(300);
+  let frameTimeIdx = 0;
+  let frameTimeCount = 0;
+  // Debug determinism: tests call setSeed(n) to freeze RNG, camera drift and
+  // simulation time, then drive the scene with advance()/setTime().
+  let deterministic = false;
+  let timeFrozen = false;
 
   function frame(now) {
     if (disposed) return;
@@ -822,9 +831,14 @@ function main() {
     dt = Math.min(dt, 0.05);
     lastNow = now;
 
-    if (frameCount > 6 && dt > 0) lastFps = lastFps * 0.94 + (1 / dt) * 0.06;
+    if (frameCount > 6 && dt > 0) {
+      lastFps = lastFps * 0.94 + (1 / dt) * 0.06;
+      frameTimes[frameTimeIdx] = dt * 1000;
+      frameTimeIdx = (frameTimeIdx + 1) % frameTimes.length;
+      if (frameTimeCount < frameTimes.length) frameTimeCount++;
+    }
 
-    elapsed += dt;
+    if (!timeFrozen) elapsed += dt;
 
     updateCamera(elapsed);
     updateLights(elapsed);
@@ -958,6 +972,41 @@ function main() {
       if (!reflectionEnabled) clearReflection();
       else reflectionCleared = false;
     },
+    setSeed(n) {
+      deterministic = true;
+      timeFrozen = true;
+      const seed = setRngSeed(n);
+      city.setClock(new Date(2027, 0, 1, 0, 0, 0));
+      return seed;
+    },
+    setTime(t) {
+      elapsed = Math.max(0, Number(t) || 0);
+      updateCamera(elapsed);
+      updateLights(elapsed);
+      particles.update(elapsed);
+      updateReflectionCamera();
+      return elapsed;
+    },
+    deterministic(on = true) {
+      deterministic = !!on;
+      timeFrozen = !!on;
+      if (!deterministic) city.setClock(null);
+      return deterministic;
+    },
+    perf() {
+      // Frame-time percentiles (ms) over the last 300 frames; debug only.
+      const n = frameTimeCount;
+      if (!n) return { samples: 0, p50: 0, p95: 0, fps: 0 };
+      const arr = Array.from(frameTimes.subarray(0, n)).sort((a, b) => a - b);
+      const pick = (q) => arr[Math.min(n - 1, Math.floor(q * n))];
+      const p50 = pick(0.5);
+      return {
+        samples: n,
+        p50: +p50.toFixed(2),
+        p95: +pick(0.95).toFixed(2),
+        fps: +(1000 / Math.max(0.01, p50)).toFixed(1),
+      };
+    },
     frameStats() {
       // Deterministic one-frame breakdown: mirror pass + main scene + post.
       renderer.info.autoReset = false;
@@ -1010,6 +1059,8 @@ function main() {
         triangles: renderer.info.render.triangles,
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
         lowPower: LOW_POWER,
+        deterministic,
+        timeFrozen,
         fov: camera.fov,
         skyTop: skyZone.top,
         skyBottom: skyZone.bottom,

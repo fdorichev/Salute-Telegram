@@ -1,6 +1,7 @@
 // Shell library: procedural bursts, rockets, comets and text formation.
 import * as THREE from 'three';
 import { BURST_SCALE, LOW_POWER, PALETTES } from '../config.js';
+import { rand } from '../rng.js';
 
 const PALETTE_COLORS = PALETTES.map((p) => p.colors.map((hex) => new THREE.Color(hex)));
 const GOLD = new THREE.Color('#ffb65c');
@@ -12,7 +13,6 @@ const ICE_DEEP = new THREE.Color('#7fd4ff');
 const AMBER = new THREE.Color('#ff8a3c');
 const ROCKET_HOT = new THREE.Color('#fff0cf');
 
-const rand = Math.random;
 const LAYER_K = LOW_POWER ? 0.55 : 1.0;
 
 // Each base colour gets five precomputed hue/lightness variants so shells do

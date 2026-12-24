@@ -1,4 +1,10 @@
 // Telegram WebApp glue. Safely no-ops in a regular browser.
+// Keep these in sync with --bg / --bg-bar in style.css and theme-color.
+const THEME = {
+  background: '#05070f',
+  header: '#05070f',
+  bottomBar: '#05070f',
+};
 
 export function initTelegram(handlers) {
   const tg = window.Telegram && window.Telegram.WebApp;
@@ -16,8 +22,9 @@ export function initTelegram(handlers) {
     tg.ready();
     tg.expand();
     if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
-    if (tg.setHeaderColor) tg.setHeaderColor('#05070f');
-    if (tg.setBackgroundColor) tg.setBackgroundColor('#05070f');
+    if (tg.setHeaderColor) tg.setHeaderColor(THEME.header);
+    if (tg.setBackgroundColor) tg.setBackgroundColor(THEME.background);
+    if (tg.setBottomBarColor) tg.setBottomBarColor(THEME.bottomBar);
   } catch (e) {}
 
   const onBack = () => handlers.onBack();
