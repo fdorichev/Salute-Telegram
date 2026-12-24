@@ -1068,6 +1068,7 @@ async def m4_ui_check(browser, url, out_dir):
         " return { close: r('.sheet-close'), primary: r('.primary'), maxLength: document.getElementById('word-input').maxLength }; }"
     )
     count0 = await page.text_content("#word-count")
+    default_hint = (await page.text_content("#word-hint")).strip()
     await page.click("#word-form button[type=submit]")
     await page.wait_for_timeout(80)
     err_empty = await page.evaluate(
@@ -1075,7 +1076,21 @@ async def m4_ui_check(browser, url, out_dir):
         " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
         " cls: document.getElementById('word-form').classList.contains('is-error') })"
     )
-    await page.fill("#word-input", "С НОВЫМ ГОДОМ!")
+    # "С НОВЫМ ГОДОМ!" is a valid phrase now (14 chars with space and "!").
+    phrase_word = "С НОВЫМ ГОДОМ!"
+    await page.fill("#word-input", phrase_word)
+    count_phrase = await page.text_content("#word-count")
+    phrase_ok = await page.evaluate(
+        "() => ({ cls: document.getElementById('word-form').classList.contains('is-error'),"
+        " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
+        " text: document.getElementById('word-hint').textContent.trim() })"
+    )
+    # A zero-width joiner is neither a letter/number nor punctuation/symbol.
+    await page.evaluate(
+        "() => { const el = document.getElementById('word-input');"
+        " el.value = 'A' + String.fromCharCode(0x200d) + 'B';"
+        " el.dispatchEvent(new Event('input', { bubbles: true })); }"
+    )
     count_bad = await page.text_content("#word-count")
     await page.click("#word-form button[type=submit]")
     await page.wait_for_timeout(80)
@@ -1084,7 +1099,9 @@ async def m4_ui_check(browser, url, out_dir):
         " invalid: document.getElementById('word-input').getAttribute('aria-invalid'),"
         " cls: document.getElementById('word-form').classList.contains('is-error') })"
     )
-    await page.fill("#word-input", "2027")
+    # Symbols and punctuation are accepted, clear the error and count toward 16.
+    symbol_word = "2027!?/:,."
+    await page.fill("#word-input", symbol_word)
     count_ok = await page.text_content("#word-count")
     cleared = await page.evaluate(
         "() => ({ cls: document.getElementById('word-form').classList.contains('is-error'),"
@@ -1099,6 +1116,15 @@ async def m4_ui_check(browser, url, out_dir):
         "() => ({ hidden: document.getElementById('modal-word').hidden,"
         " focus: document.activeElement && document.activeElement.id,"
         " cursor: __salute.state().cursor })"
+    )
+
+    # A pure symbol word launches via the API: punctuation becomes particles.
+    before_symbols = await page.evaluate("__salute.state()")
+    await page.evaluate("__salute.word('?!$/:,.'); __salute.advance(0.6);")
+    after_symbols = await page.evaluate("__salute.state()")
+    word_symbols_spawn = (
+        after_symbols["cursor"] > before_symbols["cursor"]
+        or after_symbols["spawned"] > before_symbols["spawned"]
     )
 
     # Help modal: aria, contrast, targets, Escape + focus restore.
@@ -1212,11 +1238,17 @@ async def m4_ui_check(browser, url, out_dir):
     word_ok = (
         word_focus == "word-input"
         and count0.strip() == "0/16"
-        and count_bad.strip() == "14/16"
-        and count_ok.strip() == "4/16"
-        and err_empty["cls"] and err_empty["invalid"] == "true" and len(err_empty["text"].strip()) > 3
-        and err_bad["cls"] and err_bad["invalid"] == "true" and "буквы" in err_bad["text"].lower()
+        and count_phrase.strip() == f"{len(phrase_word)}/16"
+        and not phrase_ok["cls"] and phrase_ok["invalid"] == "false"
+        and phrase_ok["text"] == default_hint
+        and count_bad.strip() == "3/16"
+        and err_empty["cls"] and err_empty["invalid"] == "true"
+        and "символ" in err_empty["text"].lower()
+        and err_bad["cls"] and err_bad["invalid"] == "true"
+        and "пунктуац" in err_bad["text"].lower()
+        and count_ok.strip() == f"{len(symbol_word)}/16"
         and not cleared["cls"] and cleared["invalid"] == "false"
+        and cleared["text"] == default_hint
         and word_closed["hidden"] and word_closed["focus"] == "btn-word"
         and word_closed["cursor"] > before_word
     )
@@ -1249,6 +1281,7 @@ async def m4_ui_check(browser, url, out_dir):
         ),
         "hint_once": hint_before and after_launch["hidden"] and after_launch["cursor"] > cursor0,
         "word_modal": word_ok and modal_targets["close"] >= 43.5 and modal_targets["primary"] >= 43.5 and modal_targets["maxLength"] == 16,
+        "word_symbols_spawn": word_symbols_spawn,
         "word_modal_contrast": word_contrast["min"] >= 4.5,
         "help_modal": (
             not help_open["hidden"] and help_open["modal"] == "true"
@@ -1272,9 +1305,15 @@ async def m4_ui_check(browser, url, out_dir):
         "focus": focus,
         "chipsReach": reach,
         "word": {
-            "count0": count0, "countBad": count_bad, "countOk": count_ok,
+            "count0": count0, "countPhrase": count_phrase, "countBad": count_bad, "countOk": count_ok,
+            "defaultHint": default_hint, "phrase": phrase_ok,
             "errEmpty": err_empty, "errBad": err_bad, "cleared": cleared,
             "closed": word_closed, "contrast": word_contrast, "targets": modal_targets,
+            "symbols": {
+                "before": {"cursor": before_symbols["cursor"], "spawned": before_symbols["spawned"]},
+                "after": {"cursor": after_symbols["cursor"], "spawned": after_symbols["spawned"]},
+                "spawned": word_symbols_spawn,
+            },
         },
         "help": {"open": help_open, "closed": help_closed, "contrast": help_contrast},
         "small320": {"hud": small_hud, "reach": small_reach, "errors": s_errors},

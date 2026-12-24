@@ -164,12 +164,12 @@ export class UI {
       e.preventDefault();
       const raw = this.wordInput.value.replace(/\s+/g, ' ').trim();
       if (!raw) {
-        this.showWordError('Введи слово — хотя бы одну букву или цифру.');
+        this.showWordError('Введи слово — хотя бы одну букву, цифру или символ.');
         this.wordInput.focus();
         return;
       }
-      if (!/^[\p{L}\p{N} ]+$/u.test(raw)) {
-        this.showWordError('Можно использовать только буквы, цифры и пробел.');
+      if (!/^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(raw)) {
+        this.showWordError('Можно использовать буквы, цифры, пробел и знаки пунктуации.');
         this.wordInput.focus();
         return;
       }
