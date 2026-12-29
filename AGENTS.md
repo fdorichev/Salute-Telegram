@@ -1,109 +1,117 @@
-# AGENTS.md — памятка для ИИ-агентов
+---
+title: "Salute-Telegram Agent Notes"
+type: doc
+status: active
+updated: 2026-12-29
+summary: "Project-level instructions and architecture reference for AI agents working on Salute-Telegram."
+---
 
-Проект: **Салютница** — интерактивный зимний салют над ночным городом (Telegram Mini App и обычный браузер).
-Стек: three.js 0.160 (ядро + аддоны пост-обработки), esbuild 0.28, чистый JS (ES-модули) и CSS. Без фреймворков.
+# AGENTS.md — notes for AI agents
 
-## Главные правила
+Project: **Salute-Telegram** — interactive winter fireworks over the night city (Telegram Mini App and regular browser).
+Stack: three.js 0.160 (core + post-processing addons), esbuild 0.28, plain JS (ES modules) and CSS. No frameworks.
 
-1. **Правь исходники, а не бандл.** Код живёт в `src/`, `index.html`, `style.css`, `build.mjs`. `app.js` — собранный минифицированный бандл, руками его не трогают.
-2. После любых изменений в `src/`:
+## Main rules
+
+1. **Edit sources, not the bundle.** Code lives in `src/`, `index.html`, `style.css`, `build.mjs`. `app.js` is a built minified bundle; do not touch it by hand.
+2. After any changes in `src/`:
    ```bash
-   npm install        # один раз, если нет node_modules
+   npm install        # once, if node_modules is missing
    npm run build      # esbuild -> app.js
    node --check app.js
    ```
-3. Коммить и `src/`, и пересобранный `app.js` (локальный запуск открывает его напрямую). GitHub Pages собирает workflow `.github/workflows/deploy.yml`: на каждый push в `main` он запускает `npm ci && npm run build && node --check app.js` и публикует `index.html`, `style.css`, `app.js`.
-4. **Никаких внешних ассетов**: ни текстур, ни моделей, ни аудиофайлов. Всё окружение, частицы, окна, лёд и звук процедурные (canvas/DataTexture/шейдеры/Web Audio).
-5. Язык интерфейса и документации — русский; комментарии в коде — по-английски, короткие, в стиле окружающего кода.
-6. Не ломай производительность: частицы остаются одной `InstancedBufferGeometry` (1 draw call), физика — в вершинном шейдере, в кадре нет аллокаций объектов. Новые зависимости — только при явной необходимости.
-7. Проверяй запуском: подними локальный сервер и посмотри страницу в браузере (см. «Локальный запуск»).
+3. Commit both `src/` and the rebuilt `app.js` (local runs open it directly). GitHub Pages builds with the `.github/workflows/deploy.yml` workflow: on every push to `main` it runs `npm ci && npm run build && node --check app.js` and publishes `index.html`, `style.css`, `app.js`.
+4. **No external assets**: no textures, models, or audio files. The entire environment, particles, windows, ice, and sound are procedural (canvas/DataTexture/shaders/Web Audio).
+5. Project documentation is in English while runtime UI strings and localization remain unchanged; code comments are in English, short, and in the style of the surrounding code.
+6. Do not break performance: particles remain a single `InstancedBufferGeometry` (1 draw call), physics runs in the vertex shader, and there are no object allocations per frame. New dependencies only when clearly necessary.
+7. Verify by running: start a local server and look at the page in a browser (see "Local run").
 
-## Где что менять
+## Where to change what
 
-| Задача | Файл(ы) |
+| Task | File(s) |
 | --- | --- |
-| Тиры качества, ёмкость частиц, число огней, палитры | `src/config.js` |
-| Адаптивный масштаб рендера (DPR, 0.6–1.0 по FPS) | `src/quality.js` |
-| Небо: звёзды, Млечный путь, облака, луна, сияние, подсветка залпами | `src/sky.js` |
-| Город: дома, окна, крыши, башня с часами, набережная, фонари, гирлянды | `src/city.js` |
-| Лёд и отражения, снежный берег, ели, снегопад, искры | `src/terrain.js` |
-| Пост-обработка: bloom → AgX → FXAA + грейд + виньетка + зерно; компактный 3-проходный путь на lowPower | `src/post.js` |
-| ГПСЧ залпов/текста/авто и `setSeed(n)` для тестов | `src/rng.js` |
-| Детерминизм: `setSeed(n)`, `setTime(t)`, `deterministic`/`timeFrozen` флаги, `perf()` профилирование | `src/main.js` |
-| Частицы: шейдеры, кольцевой буфер, `spawn/resize/dispose` | `src/fireworks/particles.js` |
-| Типы залпов, ракета, финал, текстовые искры, палитры | `src/fireworks/shells.js` |
-| Растеризация своего слова в облако точек | `src/fireworks/text.js` |
-| Сцена, камера, свет, запуск, финал, авто-режим, `window.__salute` | `src/main.js` |
-| Звук (Web Audio, без файлов) | `src/audio.js` |
-| Telegram WebApp (BackButton, haptics, события, пауза) | `src/telegram.js` |
-| HUD: чипы 12 залпов с inline-SVG/палитрой, стеклянный док, модалки (счётчик 0/16, буквы/цифры/пробел/знаки пунктуации), idle-растворение, лоадер | `src/ui.js`, `index.html`, `style.css` |
-| Сборка | `build.mjs` |
+| Quality tiers, particle capacity, light count, palettes | `src/config.js` |
+| Adaptive render scale (DPR, 0.6–1.0 by FPS) | `src/quality.js` |
+| Sky: stars, Milky Way, clouds, moon, aurora, salvo lighting | `src/sky.js` |
+| City: houses, windows, roofs, clock tower, embankment, streetlights, garlands | `src/city.js` |
+| Ice and reflections, snow bank, firs, snowfall, sparks | `src/terrain.js` |
+| Post-processing: bloom → AgX → FXAA + grade + vignette + grain; compact 3-pass path on lowPower | `src/post.js` |
+| PRNG for salvos/text/auto and `setSeed(n)` for tests | `src/rng.js` |
+| Determinism: `setSeed(n)`, `setTime(t)`, `deterministic`/`timeFrozen` flags, `perf()` profiling | `src/main.js` |
+| Particles: shaders, ring buffer, `spawn/resize/dispose` | `src/fireworks/particles.js` |
+| Shell types, rocket, finale, text sparks, palettes | `src/fireworks/shells.js` |
+| Rasterizing a custom word into a point cloud | `src/fireworks/text.js` |
+| Scene, camera, light, launches, finale, auto mode, `window.__salute` | `src/main.js` |
+| Sound (Web Audio, no files) | `src/audio.js` |
+| Telegram WebApp (BackButton, haptics, events, pause) | `src/telegram.js` |
+| HUD: 12 shell chips with inline SVG/palette, glass dock, modals (0/16 counter, letters/digits/space/punctuation), idle fade-out, loader | `src/ui.js`, `index.html`, `style.css` |
+| Build | `build.mjs` |
 
-## Архитектура в двух словах
+## Architecture in brief
 
-- `src/main.js` собирает сцену: `createSky()`, `createCity()`, `createTerrain()`, `ParticleSystem`, пул `PointLight` (4 desktop / 3 lowPower) и `createPost()`.
-- Камера и безопасное небо (`src/main.js`): `frameCamera(aspect)` интерполирует ключевые кадры `CAMERA_PORTRAIT` (вертикаль) и `CAMERA_DESKTOP` (альбом/16:9); `updateSkyBounds()` каждый кадр проецирует шпиль, крыши и HUD в `skyZone` (доли экрана от левого верхнего угла). Из `skyZone` берут координаты `launchWord()`, `randomAutoTarget()`, `screenToSky()` и финальные события (`u ∈ [-1,1]`, `v ∈ [0,1]`).
-- Залпы: `launchShell(type, target, time, palette, cameraBasis)` в `shells.js` возвращает массив частиц и `burstTime`. Плоские формы (кольцо, сердце, звезда, снежинка, спираль) строятся в базисах right/up/forward камеры с наклоном 8–15°. Частица пишется в кольцевой буфер `ParticleSystem` (`t0 = time + flight` для залпа, `t0 = time` для ракеты). В шейдере частица живёт аналитически: drag + gravity + ветер + турбулентность (обе точки трейла); трейл — вытянутый билборд между `t` и `t - trail`. Атрибуты: `aP0,aV0,aT(3),aColor,aColor2,aParams(4),aExtra(4: flicker,twinkle,heat,snap),aFade(2: fadeStart,drift)`.
-- Активные залпы дают свет: `updateLights()` с мягкой нормировкой суммы раскладывает самые яркие по слотам `slotLights`, обновляет `PointLight` (радиус 86/72, `LIGHT_GAIN = 1900`) и передаёт те же позиции/цвета/мощность в юниформы `sky` и `terrain` (лёд). Запуск ракеты даёт слабый тёплый импульс на старте.
-- Небо (`src/sky.js`): один купол-шейдер на сфере 520; процедурные `DataTexture` (256/128 тайловый шум, 96 текстура луны) генерируются один раз. В шейдере 3 слоя звёзд (кресты-блики только desktop), Млечный путь, луна с мариями/лимбовым затемнением/двухслойным ореолом, два слоя облаков (вуаль + плотная дымка у горизонта), ленты сияния; свет залпов — узкий Mie-ореол + широкое пятно с `1 - exp(-x)` и локальная подсветка облаков. `LOW_POWER` уменьшает число слоёв, разрешение текстур и убирает третий слой звёзд/кресты.
-- Город (`src/city.js`): три ряда домов и башня, после M3 — приглушённые стены/крыши из токенов, снег `#b9cbe4`, 42% светящихся окон (34% тёплых, 8% холодных лунных, 58% тёмных; яркость и масштаб окон варьируются по дому), ступенчатый фронтон одним extruded-контуром, снежные шапки `snowCap` с низкой сегментацией (на lowPower 1–2 сегмента), ледышки только переднего ряда/башни (на lowPower выключены), дым 14 источников (8 на lowPower) с процедурным шумом и ветром, провисающие провода и гирлянды на части фасадов, часы с живыми стрелками (canvas перерисовывается по реальному времени раз в 10 с). Все статические части слиты в `buildings`, `trim` (с деталями и проводами), `roof-snow`, `windows`, `clock`; огни — один `Points` `city-lights`; `hiddenInReflection` перечисляет то, что не рендерится в зеркало (дым, ореолы окон).
-- Погода и берег (`src/terrain.js`): снегопад одной `InstancedBufferGeometry` в 3 слоя глубины (дальняя крупа, средние хлопья, ближнее боке) с порывами ветра и мягким круглым спрайтом; за городом — объединённый силуэт холмов и елей; ближние снежные берега по краям кадра и обрамляющие ели с снежными подушками у основания; всё статическое (берега, ели, холмы) — два меша `snow-banks` и `trees`.
-- Отражение во льду (планарное, M3): зеркальная камера `reflCamera` строится относительно плоскости льда `y = 0.01` (позиция/направление/up отражаются по Y), проекция копируется у основной камеры, к ближней плоскости применяется наклонное отсечение (Lengyel, как в `THREE.Reflector`), чтобы подлёдная геометрия не попадала в зеркало. Основная сцена (город, ели, берега, небо, частицы; без `ice`, дыма, `window-light`, искр и снегопада) рендерится в `reflectionRT` (HalfFloat + depth, 0.5 разрешения desktop / 0.35 lowPower, на lowPower через кадр) из `reflCamera`; `uReflMatrix` (bias × projection × view) даёт экранные UV. В шейдере льда (`src/terrain.js`): тёмная база, 2 выборки запечённой `DataTexture` (трещины/рябь/мороз/пятна), рябь искажает UV и размывает отражение 3 тапами по вертикали, Fresnel `0.04 + 0.9·(1−N·V)^3.4`, лунная дорожка, растянутые цветные блики от активных залпов, снежная пыль у берегов; при `REDUCED_MOTION` рябь замедляется (`uMotion 0.18`). `__salute.setReflection(false)` очищает таргет (лёд остаётся тёмной базой).
-- Своё слово: `sampleText()` растеризует текст в canvas (до 16 символов — буквы, цифры, пробел, знаки пунктуации и символы `?!$/:,.` и другие; uppercase, до 2 строк), выбирает ~36% точек по контуру и остальное внутри; `makeTextParticles()` раскладывает точки в плоскости экрана (right/up/forward камеры) с размером искр по высоте слова, свипом слева направо и россыпью свободных искр. На узком портрете длинная фраза автоматически переносится на две строки (`wrapWordForScreen` в `main.js`).
-- Финал: `finaleTimeline(now)` возвращает список событий `{at, type, u, v, palette}` (нормализованные координаты безопасного неба) и текстовое событие; `finaleTick()` в `main.js` переводит `u, v` в мир через `skyPointFromUV()` и запускает события по мере продвижения локального времени.
-- Звук: `AudioEngine` создаёт граф при первом жесте (master → compressor → destination, convolver с процедурным импульсом, ветер из шума). `launch()` — свист, `boom()` — саб + шум + щелчок + реверб, `crackle()` — треск.
-- Telegram: `initTelegram()` безопасно ничего не делает вне Telegram (`!tg.initData || tg.platform === 'unknown'`), внутри — `ready/expand`, `disableVerticalSwipes`, цвета шапки/фона/нижней панели (`setHeaderColor`, `setBackgroundColor`, `setBottomBarColor` из токенов `#05070f`), `BackButton` для модалок, `HapticFeedback`, пауза по `deactivated` и `visibilitychange`.
-- Пост-обработка (`src/post.js`): desktop — `EffectComposer` с `RenderPass` + `UnrealBloomPass` (0.34, radius 0.55, threshold 0.86, 5 mips) + `OutputPass` + `ShaderPass` (FXAA, грейд, виньетка, зерно); всего 30 draw calls. lowPower — компактный путь без `EffectComposer`: HDR-сцена → quarter-res bright/blur (два таргета) → один финальный шейдер (FXAA + bloom + AgX + sRGB + грейд) = 3 пост-прохода, 17 draw calls сцены+поста; с зеркалом через кадр в среднем ~22 draw calls (цель ≤24).
-- HUD (`src/ui.js` + `style.css`): один стеклянный док с 13 чипами (микс + 12 типов; короткая подпись, inline-SVG, `--c1/--c2/--glow` из палитры, полное имя в `aria-label`/`title`, активный чип тонируется своей палитрой) и 5 кнопками 44×44; на узких экранах лента чипов скроллится с snap и мягким краем, на широких (≥760×600) переносится на несколько строк без прокрутки (на 1280 все 13 помещаются в одну строку, на планшете 768 — в две). Модалка «Слово» считает `0/16`, принимает буквы, цифры, пробел и знаки пунктуации/символы (`?!$/:,.` и другие), проверяет пустой ввод и недопустимые управляющие символы (`role=status`, `aria-invalid`), сбрасывает ошибку при исправлении ввода (возвращая подсказку по умолчанию), ловит Tab внутри диалога и возвращает фокус на кнопку-открыватель. В idle док растворяется до `opacity 0.14`; подсказка скрывается один раз после первого запуска. Лоадер — SVG-знак (искра + силуэт города) с CSS-анимациями, отключаемыми при `prefers-reduced-motion`.
+- `src/main.js` assembles the scene: `createSky()`, `createCity()`, `createTerrain()`, `ParticleSystem`, a `PointLight` pool (4 desktop / 3 lowPower), and `createPost()`.
+- Camera and safe sky (`src/main.js`): `frameCamera(aspect)` interpolates keyframes `CAMERA_PORTRAIT` (portrait) and `CAMERA_DESKTOP` (landscape/16:9); `updateSkyBounds()` projects the spire, roofs, and HUD into `skyZone` every frame (screen fractions from the top-left corner). `launchWord()`, `randomAutoTarget()`, `screenToSky()`, and finale events take coordinates from `skyZone` (`u ∈ [-1,1]`, `v ∈ [0,1]`).
+- Salvos: `launchShell(type, target, time, palette, cameraBasis)` in `shells.js` returns an array of particles and `burstTime`. Flat shapes (ring, heart, star, snowflake, spiral) are built in the camera's right/up/forward basis with an 8–15° tilt. A particle is written to the `ParticleSystem` ring buffer (`t0 = time + flight` for a salvo, `t0 = time` for a rocket). In the shader, a particle lives analytically: drag + gravity + wind + turbulence (both trail points); the trail is an elongated billboard between `t` and `t - trail`. Attributes: `aP0,aV0,aT(3),aColor,aColor2,aParams(4),aExtra(4: flicker,twinkle,heat,snap),aFade(2: fadeStart,drift)`.
+- Active salvos emit light: `updateLights()` with soft sum normalization distributes the brightest ones across `slotLights` slots, updates `PointLight` (radius 86/72, `LIGHT_GAIN = 1900`), and passes the same positions/colors/power to the `sky` and `terrain` (ice) uniforms. A rocket launch gives a weak warm pulse at startup.
+- Sky (`src/sky.js`): one dome shader on a sphere of radius 520; procedural `DataTexture`s (256/128 tileable noise, 96 moon texture) are generated once. The shader has 3 star layers (cross flares only on desktop), the Milky Way, the moon with maria/limb darkening/two-layer halo, two cloud layers (veil + dense haze at the horizon), aurora ribbons; salvo light — a narrow Mie halo + a wide spot with `1 - exp(-x)` and local cloud lighting. `LOW_POWER` reduces the number of layers and texture resolution, and removes the third star layer/cross flares.
+- City (`src/city.js`): three rows of houses and a tower, after M3 — muted walls/roofs from tokens, snow `#b9cbe4`, 42% lit windows (34% warm, 8% cold moonlit, 58% dark; window brightness and scale vary per building), a stepped gable as one extruded contour, snow caps `snowCap` with low segmentation (1–2 segments on lowPower), icicles only on the front row/tower (disabled on lowPower), smoke from 14 sources (8 on lowPower) with procedural noise and wind, sagging wires and garlands on some facades, a clock with live hands (canvas redraws based on real time every 10 s). All static parts are merged into `buildings`, `trim` (with details and wires), `roof-snow`, `windows`, `clock`; lights are one `Points` `city-lights`; `hiddenInReflection` lists what is not rendered into the mirror (smoke, window halos).
+- Weather and shore (`src/terrain.js`): snowfall as one `InstancedBufferGeometry` in 3 depth layers (distant grains, medium flakes, near bokeh) with wind gusts and a soft round sprite; behind the city — a merged silhouette of hills and firs; near snow banks at the frame edges and framing firs with snow pillows at the base; everything static (banks, firs, hills) — two meshes `snow-banks` and `trees`.
+- Ice reflection (planar, M3): the mirror camera `reflCamera` is built relative to the ice plane `y = 0.01` (position/direction/up are reflected across Y), the projection is copied from the main camera, and oblique clipping (Lengyel, as in `THREE.Reflector`) is applied to the near plane so that under-ice geometry does not get into the mirror. The main scene (city, firs, banks, sky, particles; without `ice`, smoke, `window-light`, sparks, and snowfall) is rendered into `reflectionRT` (HalfFloat + depth, 0.5 resolution desktop / 0.35 lowPower, on lowPower every other frame) from `reflCamera`; `uReflMatrix` (bias × projection × view) provides screen UVs. In the ice shader (`src/terrain.js`): a dark base, 2 samples of the baked `DataTexture` (cracks/ripples/frost/spots), ripples distort UVs and blur the reflection with 3 vertical taps, Fresnel `0.04 + 0.9·(1−N·V)^3.4`, a moon path, stretched colored highlights from active salvos, snow dust near the banks; under `REDUCED_MOTION`, ripples slow down (`uMotion 0.18`). `__salute.setReflection(false)` clears the target (the ice remains a dark base).
+- Custom word: `sampleText()` rasterizes text into a canvas (up to 16 characters — letters, digits, space, punctuation, and symbols such as `?!$/:,.` and others; uppercase, up to 2 lines), picks ~36% of points along the contour and the rest inside; `makeTextParticles()` lays out points in the screen plane (camera right/up/forward) with spark size based on word height, a left-to-right sweep, and a scatter of free sparks. On a narrow portrait screen, a long phrase automatically wraps to two lines (`wrapWordForScreen` in `main.js`).
+- Finale: `finaleTimeline(now)` returns a list of events `{at, type, u, v, palette}` (normalized safe-sky coordinates) and a text event; `finaleTick()` in `main.js` converts `u, v` to world coordinates via `skyPointFromUV()` and launches events as local time advances.
+- Sound: `AudioEngine` creates the graph on the first gesture (master → compressor → destination, a convolver with a procedural impulse, wind from noise). `launch()` — whistle, `boom()` — sub + noise + click + reverb, `crackle()` — crackle.
+- Telegram: `initTelegram()` safely does nothing outside Telegram (`!tg.initData || tg.platform === 'unknown'`); inside, it handles `ready/expand`, `disableVerticalSwipes`, header/background/bottom-bar colors (`setHeaderColor`, `setBackgroundColor`, `setBottomBarColor` from `#05070f` tokens), `BackButton` for modals, `HapticFeedback`, pause on `deactivated` and `visibilitychange`.
+- Post-processing (`src/post.js`): desktop — `EffectComposer` with `RenderPass` + `UnrealBloomPass` (0.34, radius 0.55, threshold 0.86, 5 mips) + `OutputPass` + `ShaderPass` (FXAA, grade, vignette, grain); 30 draw calls total. lowPower — a compact path without `EffectComposer`: HDR scene → quarter-res bright/blur (two targets) → one final shader (FXAA + bloom + AgX + sRGB + grade) = 3 post passes, 17 draw calls for scene+post; with the every-other-frame mirror, an average of ~22 draw calls (target ≤24).
+- HUD (`src/ui.js` + `style.css`): one glass dock with 13 chips (mix + 12 types; short label, inline SVG, `--c1/--c2/--glow` from the palette, full name in `aria-label`/`title`, the active chip is tinted with its palette) and 5 buttons at 44×44; on narrow screens the chip strip scrolls with snap and a soft edge, on wide screens (≥760×600) it wraps to several rows without scrolling (at 1280 all 13 fit in one row, on a 768 tablet — in two). The `Слово` modal counts `0/16`, accepts letters, digits, space, and punctuation/symbols (`?!$/:,.` and others), validates empty input and disallowed control characters (`role=status`, `aria-invalid`), clears the error when input is corrected (restoring the default hint), traps Tab inside the dialog, and returns focus to the opener button. When idle, the dock fades to `opacity 0.14`; the hint hides once after the first launch. The loader is an SVG mark (spark + city silhouette) with CSS animations disabled under `prefers-reduced-motion`.
 
-## Локальный запуск и отладка
+## Local run and debugging
 
 ```bash
 npm run dev    # esbuild --watch
-# или
+# or
 npm run build
 python3 -m http.server 8124
-# открыть http://localhost:8124/
+# open http://localhost:8124/
 ```
 
-Отладочные хуки в консоли: `window.__salute`:
+Debug hooks in the console: `window.__salute`:
 
 ```js
-__salute.state()                       // время, кадры, fps, pixelRatio, scale, курсор/ёмкость/всего частиц, lowPower, disposed
-__salute.launch('heart', 0, 34, -28)   // залп в точку (x, y, z)
-__salute.launchSky('heart', 0.5, 0.6, 0) // залп по координатам неба (u, v) и индексу палитры
-__salute.skyBounds()                   // текущие границы безопасного неба в долях экрана
-__salute.autoScreen()                  // случайная точка авто-залпа (sx, sy) в долях экрана
-__salute.word('С НОВЫМ ГОДОМ!')        // слово в небе (буквы, цифры, пробел, знаки)
-__salute.finale()                      // старт финала
-__salute.advance(0.2)                  // прокрутить симуляцию без ожидания
-__salute.setReflection(false)          // выключить проход отражения (таргет очищается)
-__salute.profile()                     // меши сцены: имя, треугольники, вершины
-__salute.frameStats()                  // draw calls/треугольники кадра: main, reflection, programs, textures
-__salute.perf()                        // p50/p95 времени кадра (мс) за последние 300 кадров
-__salute.setSeed(1234)                 // тесты: сид ГПСЧ залпов/текста/авто + стоп камеры/времени и фиксация часов
-__salute.setTime(0)                    // тесты: выставить время симуляции
-__salute.deterministic(false)          // выйти из тестового режима (вернуть живые часы/камеру)
-__salute.capture()                     // dataURL кадра
-__salute.dispose()                     // освободить ресурсы
-__salute.ui.btnAuto.click()            // выключить авто-режим
-__salute.quality.frozen = true         // заморозить адаптивный масштаб
+__salute.state()                       // time, frames, fps, pixelRatio, scale, particle cursor/capacity/total, lowPower, disposed
+__salute.launch('heart', 0, 34, -28)   // salvo to point (x, y, z)
+__salute.launchSky('heart', 0.5, 0.6, 0) // salvo by sky coordinates (u, v) and palette index
+__salute.skyBounds()                   // current safe-sky bounds as screen fractions
+__salute.autoScreen()                  // random auto-salvo point (sx, sy) as screen fractions
+__salute.word('С НОВЫМ ГОДОМ!')        // word in the sky (letters, digits, space, symbols)
+__salute.finale()                      // start finale
+__salute.advance(0.2)                  // advance simulation without waiting
+__salute.setReflection(false)          // disable reflection pass (target is cleared)
+__salute.profile()                     // scene meshes: name, triangles, vertices
+__salute.frameStats()                  // frame draw calls/triangles: main, reflection, programs, textures
+__salute.perf()                        // p50/p95 frame time (ms) over the last 300 frames
+__salute.setSeed(1234)                 // tests: PRNG seed for salvos/text/auto + lock camera/time and clock
+__salute.setTime(0)                    // tests: set simulation time
+__salute.deterministic(false)          // exit test mode (restore live clock/camera)
+__salute.capture()                     // frame dataURL
+__salute.dispose()                     // free resources
+__salute.ui.btnAuto.click()            // disable auto mode
+__salute.quality.frozen = true         // freeze adaptive scale
 ```
 
-Полезно для проверок в headless Chromium (SwiftShader): `advance()` двигает симуляцию без реального времени, а `quality.frozen = true` сохраняет чёткость скриншотов. На реальном GPU всё работает в обычном реальном времени.
+Useful for checks in headless Chromium (SwiftShader): `advance()` advances the simulation without real time, and `quality.frozen = true` keeps screenshots sharp. On a real GPU everything runs in normal real time.
 
-## Тестирование
+## Testing
 
-- `node --check app.js` после каждой сборки.
-- Визуальный QA-прогон: `python scripts/visual_check.py` (нужен Playwright в окружении, это не npm-зависимость; можно `~/.local/share/scrapling/venv/bin/python scripts/visual_check.py`). Скрипт сам поднимает сервер, снимает desktop 1280×800, 1920×1080, mobile 390×844, tablet 768×1024, landscape 844×390 в состояниях покоя, залпов, слова и финала, а также галерею всех 12 залпов и слово «2027» на desktop/mobile, пишет PNG и `metrics.json` в `.cache/visual_check/` (папка не коммитится) и проверяет метрики, безопасное небо, пик частиц в финале, ночное небо (звёзды, луна, облака, сияние), интерактив, а с M3 — отражение в льду (кадр с зеркалом vs без), тёмную базу льда, цвет снега и его отклик на залпы, плотность слова, бюджеты `roof-snow`/мира/шейдеров/текстур и draw calls (≤40 desktop, ≤24 lowPower в среднем с зеркалом). С M4 дополнительно проверяются: HUD (высота дока ≤20.5% на 390×844 и 320×568, ≤32% в landscape, отсутствие горизонтального переполнения, цели ≥44 px, контраст текста ≥4.5:1, `aria-label`/`title` и палитровая подсветка активного чипа, достижимость всех 12 залпов, idle-растворение, `focus-visible`), лоадер (SVG-знак и CSS-анимации), модалки «Слово» (счётчик `0/16`, валидные `С НОВЫМ ГОДОМ!` 14/16 и `2027!?/:,.` 10/16, ошибка пустого ввода и ввода с управляющим символом, сброс ошибки с возвратом подсказки, focus-trap, запуск `2027!?/:,.` и чисто символьного слова `?!$/:,.` через `__salute.word` с ростом частиц) и «?» (Escape, возврат фокуса, focus-trap), `prefers-reduced-motion` (все анимации отключены), no-WebGL fallback, детерминизм (`setSeed(1234)` два прогона совпадают, другой сид отличается, `setTime(0)` замораживает время, `deterministic(false)` возвращает живые часы) и стресс-прогон (5 мин авто + 3 финала: без утечек текстур/геометрий/программ). Флаги: `--cases desktop,mobile`, `--no-gallery`, `--gallery-only`.
-- Headless-прогон: загрузка без ошибок консоли, тап по canvas запускает залп, чипы меняют тип, модалки «Слово» и «?» открываются/закрываются (Escape, крестик, клик по фону), слово (включая буквы, цифры, пробел и знаки пунктуации) и финал работают, кнопка «Финал» превращается в «Стоп», звук переключается и пишется в `localStorage['salute.sound']`.
-- Мобильный режим (390×844, mobile UA) включает тир `lowPower`: меньше частиц (×0.72), огней (3), снега, сеток; в портрете расширяется вертикальный FOV.
-- Не забывай про `prefers-reduced-motion` (авто выключено, камера без дрейфа) и fallback `#nowebgl` при недоступном WebGL.
+- `node --check app.js` after every build.
+- Visual QA run: `python scripts/visual_check.py` (requires Playwright in the environment, not an npm dependency; you can also use `~/.local/share/scrapling/venv/bin/python scripts/visual_check.py`). The script starts the server itself, captures desktop 1280×800, 1920×1080, mobile 390×844, tablet 768×1024, landscape 844×390 in idle, salvo, word, and finale states, as well as a gallery of all 12 shells and the word `2027` on desktop/mobile, writes PNGs and `metrics.json` to `.cache/visual_check/` (the folder is not committed), and checks metrics, safe sky, particle peak in the finale, night sky (stars, moon, clouds, aurora), interactivity, and, since M3 — ice reflection (frame with mirror vs without), dark ice base, snow color and its response to salvos, word density, `roof-snow`/world/shaders/textures budgets, and draw calls (≤40 desktop, ≤24 lowPower on average with the mirror). Since M4, it additionally checks: HUD (dock height ≤20.5% at 390×844 and 320×568, ≤32% in landscape, no horizontal overflow, targets ≥44 px, text contrast ≥4.5:1, `aria-label`/`title` and palette highlight of the active chip, reachability of all 12 shells, idle fade-out, `focus-visible`), loader (SVG mark and CSS animations), `Слово` modal (`0/16` counter, valid `С НОВЫМ ГОДОМ!` 14/16 and `2027!?/:,.` 10/16, empty-input and control-character errors, clearing the error and restoring the hint, focus trap, launching `2027!?/:,.` and the all-symbol word `?!$/:,.` via `__salute.word` with particle growth) and `?` modal (Escape, focus return, focus trap), `prefers-reduced-motion` (all animations disabled), no-WebGL fallback, determinism (`setSeed(1234)` two runs match, another seed differs, `setTime(0)` freezes time, `deterministic(false)` restores the live clock), and stress run (5 min auto + 3 finales: no leaks of textures/geometries/programs). Flags: `--cases desktop,mobile`, `--no-gallery`, `--gallery-only`.
+- Headless run: loading without console errors, tapping the canvas launches a salvo, chips change the type, `Слово` and `?` modals open/close (Escape, close button, backdrop click), the word (including letters, digits, space, and punctuation) and the finale work, the `Финал` button turns into `Стоп`, sound toggles and is saved to `localStorage['salute.sound']`.
+- Mobile mode (390×844, mobile UA) enables the `lowPower` tier: fewer particles (×0.72), lights (3), snow, and meshes; in portrait the vertical FOV widens.
+- Do not forget `prefers-reduced-motion` (auto off, camera without drift) and the `#nowebgl` fallback when WebGL is unavailable.
 
-## Деплой
+## Deploy
 
-- Репозиторий: `fdorichev/Salute-Telegram`, ветка `main`, сайт: <https://fdorichev.github.io/Salute-Telegram/>.
-- Публикация: GitHub Pages с источником **GitHub Actions**. Workflow `.github/workflows/deploy.yml` на каждый push в `main` (и вручную через `workflow_dispatch`) запускает `npm ci`, `npm run build`, `node --check app.js`, кладёт `index.html`, `style.css`, `app.js` и `.nojekyll` в `_site` и деплоит через `actions/deploy-pages`.
-- После пуша в `main` сборка занимает минуту-две. Проверить можно `curl -s "https://fdorichev.github.io/Salute-Telegram/app.js?t=$(date +%s)" | sha1sum` и сравнить с локальным `app.js`, а статус запуска — через API `GET /repos/fdorichev/Salute-Telegram/actions/runs?per_page=1`.
-- Перед пушем всегда: `npm run build && node --check app.js` и коммит обновлённого `app.js` вместе с `src/`.
-- Для правки `.github/workflows/*` и настройки Pages через API токену нужен скоуп `workflow` (у текущего токена в `~/.config/opencode/github.env` есть `repo, workflow` и др.).
+- Repository: `fdorichev/Salute-Telegram`, branch `main`, site: <https://fdorichev.github.io/Salute-Telegram/>.
+- Publishing: GitHub Pages with the source set to **GitHub Actions**. The `.github/workflows/deploy.yml` workflow on every push to `main` (and manually via `workflow_dispatch`) runs `npm ci`, `npm run build`, `node --check app.js`, puts `index.html`, `style.css`, `app.js`, and `.nojekyll` into `_site`, and deploys via `actions/deploy-pages`.
+- After a push to `main`, the build takes a minute or two. You can verify it with `curl -s "https://fdorichev.github.io/Salute-Telegram/app.js?t=$(date +%s)" | sha1sum` and compare it with the local `app.js`, and check the run status via the API `GET /repos/fdorichev/Salute-Telegram/actions/runs?per_page=1`.
+- Always before pushing: `npm run build && node --check app.js` and commit the updated `app.js` together with `src/`.
+- Editing `.github/workflows/*` and configuring Pages via the API requires the `workflow` scope on the token (the current token in `~/.config/opencode/github.env` has `repo, workflow`, etc.).
