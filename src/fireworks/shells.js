@@ -970,7 +970,7 @@ export function makeTextParticles(points, center, t0, basis) {
 // Finale events are authored in safe-sky coordinates: u in [-1, 1] across the
 // free sky window, v in [0, 1] from the roofline up to the top margin. The
 // scene converts them to world space, so the show adapts to any aspect ratio.
-export function finaleTimeline(now) {
+export function finaleTimeline() {
   const plan = [];
   const palette = randomPalette();
   const types = SHELL_TYPES.map((t) => t.id);

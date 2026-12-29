@@ -157,7 +157,7 @@ function snowGroundGeo(width, depth, segX, segZ, centerZ, amplitude) {
 
 // Shores on both sides of the river framing the ice. Low at the water edge,
 // rising into soft snow drifts towards the far left/right edges of the frame.
-function nearBankGeo(side, rand) {
+function nearBankGeo(side) {
   const width = 64;
   const depth = 64;
   const centerZ = 9;
@@ -336,8 +336,8 @@ export function createTerrain() {
 
   const bankGeos = [
     snowGroundGeo(320, 74, LOW_POWER ? 44 : 84, LOW_POWER ? 14 : 26, -57, 2.4),
-    nearBankGeo(-1, rand),
-    nearBankGeo(1, rand),
+    nearBankGeo(-1),
+    nearBankGeo(1),
   ];
   const bankMesh = new THREE.Mesh(mergeGeometries(bankGeos, false), snowMat);
   bankGeos.forEach((g) => g.dispose());

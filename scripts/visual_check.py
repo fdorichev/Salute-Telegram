@@ -685,13 +685,12 @@ async def run_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     peak_active = 0
     for name, count in steps:
         peak = await page.evaluate(FINALE_STEP_JS, count)
-        if peak > peak_active:
-            peak_active = peak
+        peak_active = max(peak_active, peak)
         if name != "after_finale":
             shots[name] = await shot(page, out_dir, f"{label}_{name}")
 
     final = await page.evaluate("__salute.state()")
-    errors = [l for l in logs if l.startswith("PAGEERROR") or l.startswith("error:")]
+    errors = [l for l in logs if l.startswith(("PAGEERROR", "error:"))]
     clip_limit = 5.0 if layout["lowPower"] else 3.0
     particle_limit = 7000 if layout["lowPower"] else 12000
     sky = sky_stats
@@ -812,7 +811,7 @@ async def gallery_case(browser, url, out_dir, label, vw, vh, dsf, mobile):
     await page.evaluate("__salute.word('2027'); __salute.advance(1.9);")
     word_stats = await shot(page, out_dir, f"word2027_{label}")
 
-    errors = [l for l in logs if l.startswith("PAGEERROR") or l.startswith("error:")]
+    errors = [l for l in logs if l.startswith(("PAGEERROR", "error:"))]
     checks = {
         "console_errors": not errors,
         "all_shells_alive": all(v["active"] >= 30 for v in shells.values()),

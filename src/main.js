@@ -58,7 +58,6 @@ function main() {
   let paused = false;
   let disposed = false;
   let frameCount = 0;
-  let lastLaunch = -10;
 
   let autoEnabled = !REDUCED_MOTION;
   let autoNext = AUTO_FIRST_DELAY;
@@ -480,7 +479,6 @@ function main() {
     audio.launch(pan, 0);
     audio.boom(pan, flight, type === 'willow' || type === 'double' ? 1.05 : 0.92, type);
 
-    lastLaunch = elapsed;
     return shot;
   }
 
@@ -552,7 +550,6 @@ function main() {
     audio.launch(0, 0);
     audio.boom(0, 0.22, 0.85, 'chrysanthemum');
 
-    lastLaunch = elapsed;
     return true;
   }
 
@@ -575,7 +572,7 @@ function main() {
     }
     finaleActive = true;
     finaleStart = elapsed;
-    finalePlan = finaleTimeline(elapsed);
+    finalePlan = finaleTimeline();
     finalePlan.sort((a, b) => a.at - b.at);
     finaleIndex = 0;
     ui.setFinale(true);
