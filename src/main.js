@@ -57,6 +57,7 @@ function main() {
   let raf = 0;
   let paused = false;
   let disposed = false;
+  let contextLost = false;
   let frameCount = 0;
 
   let autoEnabled = !REDUCED_MOTION;
@@ -817,6 +818,11 @@ function main() {
 
   function frame(now) {
     if (disposed) return;
+    // Context lost: stop rescheduling; onContextRestored restarts the loop.
+    if (contextLost) {
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(frame);
     if (paused) {
       lastNow = now;
@@ -880,6 +886,29 @@ function main() {
   });
   window.addEventListener('pagehide', pause);
 
+  // WebGL context loss: preventDefault keeps the canvas restorable. The loop
+  // stops while the context is gone; on restore three.js re-inits GL state
+  // and every resource re-uploads on the next frame, so we just re-apply the
+  // size and resume. Listeners are removed in dispose().
+  function onContextLost(e) {
+    if (disposed) return;
+    e.preventDefault();
+    contextLost = true;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+  }
+
+  function onContextRestored() {
+    if (disposed || !contextLost) return;
+    contextLost = false;
+    lastNow = performance.now();
+    applySize();
+    if (!paused && !document.hidden && !raf) raf = requestAnimationFrame(frame);
+  }
+
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -904,6 +933,8 @@ function main() {
       particles.dispose();
       post.dispose();
       reflectionRT.dispose();
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       renderer.dispose();
     } catch (e) {}
     if (window.__salute) window.__salute.disposed = true;
@@ -1052,6 +1083,7 @@ function main() {
         capacity: particles.capacity,
         spawned: particles.spawned,
         disposed,
+        contextLost,
         calls: renderer.info.render.calls,
         triangles: renderer.info.render.triangles,
         programs: renderer.info.programs ? renderer.info.programs.length : 0,
